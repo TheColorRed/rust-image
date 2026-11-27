@@ -35,7 +35,7 @@ export async function shareImageFile(uri: string): Promise<void> {
 }
 
 /** Copies an exported image into the device photo library and returns its content URI. */
-export async function saveImageToGallery(uri: string, fileName: string): Promise<string> {
+async function saveImageToGallery(uri: string, fileName: string): Promise<string> {
   if (!mediaFile?.saveToGallery) throw new Error('The installed app is older than this code. Rebuild it with npm run dev:android.');
   return mediaFile.saveToGallery(uri, fileName);
 }

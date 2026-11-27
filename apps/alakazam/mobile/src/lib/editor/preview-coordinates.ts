@@ -1,4 +1,5 @@
 import type { PreviewBox } from '@/src/state/gestures';
+import { clamp } from '@/src/lib/utils/clamp';
 
 export type PreviewPoint = { x: number; y: number };
 
@@ -15,57 +16,52 @@ export function unrotatePreviewPoint(point: PreviewPoint, box: PreviewBox, rotat
   return { x: box.width / 2 + cos * dx + sin * dy, y: box.height / 2 - sin * dx + cos * dy };
 }
 
-/**
- * Maps a preview-local point through its zoom/pan and contained photo size into source-image pixels. `rotation` is how far the
- * photo is turned clockwise on the screen, in radians. A point off the photo is `null`, or with `clamp` the nearest point on its edge.
- */
-export function computePreviewImagePoint(
-  imageWidth: number,
-  imageHeight: number,
-  box: PreviewBox,
-  scale: number,
-  translate: PreviewPoint,
-  screenPoint: PreviewPoint,
-  rotation = 0,
-  clamp = false,
-): PreviewPoint | null {
-  if (imageWidth <= 0 || imageHeight <= 0 || scale <= 0) return null;
+/** The size of the photo, in pixels, in the picture the point is in. */
+type PhotoSize = { width: number; height: number };
 
+/**
+ * How the photo is shown in the preview box: its zoom and pan, and how far two fingers have turned it, clockwise, in radians (none
+ * when left out).
+ */
+export type PreviewView = { box: PreviewBox; scale: number; translate: PreviewPoint; rotation?: number };
+
+/** Where a preview-local point is on the photo, as shares of its width and height (outside 0 to 1 off the photo), or `null` when there is no photo or zoom to speak of. */
+function shareOfPhoto(photo: PhotoSize, { box, scale, translate, rotation = 0 }: PreviewView, screenPoint: PreviewPoint): PreviewPoint | null {
+  if (photo.width <= 0 || photo.height <= 0 || scale <= 0) return null;
   const point = unrotatePreviewPoint(screenPoint, box, rotation);
   const localX = (point.x - box.width / 2 - translate.x) / scale + box.width / 2;
   const localY = (point.y - box.height / 2 - translate.y) / scale + box.height / 2;
-  const containScale = Math.min(box.width / imageWidth, box.height / imageHeight);
-  const displayedWidth = imageWidth * containScale;
-  const displayedHeight = imageHeight * containScale;
+  const containScale = Math.min(box.width / photo.width, box.height / photo.height);
+  const displayedWidth = photo.width * containScale;
+  const displayedHeight = photo.height * containScale;
   const offsetX = (box.width - displayedWidth) / 2;
   const offsetY = (box.height - displayedHeight) / 2;
-  const u = (localX - offsetX) / displayedWidth;
-  const v = (localY - offsetY) / displayedHeight;
-  if (clamp) {
-    const edge = 1 - Number.EPSILON;
-    return { x: Math.min(Math.max(u, 0), edge) * imageWidth, y: Math.min(Math.max(v, 0), edge) * imageHeight };
-  }
-  if (u < 0 || u >= 1 || v < 0 || v >= 1) return null;
-  return { x: u * imageWidth, y: v * imageHeight };
+  return { x: (localX - offsetX) / displayedWidth, y: (localY - offsetY) / displayedHeight };
+}
+
+/** Maps a preview-local point through the view's zoom, pan and turn into the photo's pixels. A point off the photo is `null`. */
+export function computePreviewImagePoint(photo: PhotoSize, view: PreviewView, screenPoint: PreviewPoint): PreviewPoint | null {
+  const share = shareOfPhoto(photo, view, screenPoint);
+  if (!share || share.x < 0 || share.x >= 1 || share.y < 0 || share.y >= 1) return null;
+  return { x: share.x * photo.width, y: share.y * photo.height };
+}
+
+/** Like `computePreviewImagePoint`, but a point off the photo is pulled to the nearest point on its edge, so a loop drawn past it follows the edge. */
+export function clampPreviewImagePoint(photo: PhotoSize, view: PreviewView, screenPoint: PreviewPoint): PreviewPoint | null {
+  const share = shareOfPhoto(photo, view, screenPoint);
+  if (!share) return null;
+  const edge = 1 - Number.EPSILON;
+  return { x: clamp(share.x, 0, edge) * photo.width, y: clamp(share.y, 0, edge) * photo.height };
 }
 
 /**
  * Where a point of the photo is in the preview box: the opposite of `computePreviewImagePoint`. The point is given as shares of the
- * photo's width and height (0 to 1), so it does not depend on the size of the copy of the photo being shown. `rotation` is how far the
- * photo is turned clockwise on the screen, in radians.
+ * photo's width and height (0 to 1), so it does not depend on the size of the copy of the photo being shown.
  */
-export function computePreviewScreenPoint(
-  imageWidth: number,
-  imageHeight: number,
-  box: PreviewBox,
-  scale: number,
-  translate: PreviewPoint,
-  share: PreviewPoint,
-  rotation = 0,
-): PreviewPoint {
-  const containScale = Math.min(box.width / imageWidth, box.height / imageHeight);
-  const displayedWidth = imageWidth * containScale;
-  const displayedHeight = imageHeight * containScale;
+export function computePreviewScreenPoint(photo: PhotoSize, { box, scale, translate, rotation = 0 }: PreviewView, share: PreviewPoint): PreviewPoint {
+  const containScale = Math.min(box.width / photo.width, box.height / photo.height);
+  const displayedWidth = photo.width * containScale;
+  const displayedHeight = photo.height * containScale;
   const localX = (box.width - displayedWidth) / 2 + share.x * displayedWidth;
   const localY = (box.height - displayedHeight) / 2 + share.y * displayedHeight;
   // Zoomed and panned about the middle of the box, then turned about it.

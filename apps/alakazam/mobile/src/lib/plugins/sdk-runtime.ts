@@ -4,7 +4,7 @@
  *
  * Keep it small and stable. Anything added here is something every plugin can depend on.
  */
-import { map } from 'rxjs/operators';
+import { distinctUntilChanged, map } from 'rxjs/operators';
 import { Observable } from 'rxjs';
 import { computePreviewImagePoint } from '@/src/lib/editor/preview-coordinates';
 import { pickColor } from '@/src/state/color-picker';
@@ -19,43 +19,15 @@ import { commitRetouch } from '@/src/lib/editor/editor-history';
 import { flushFullReplay } from '@/src/lib/editor/editor-replay';
 import { saveOpenProject } from '@/src/lib/editor/editor-session';
 import { installedFamilies, renderText } from '@/src/lib/fonts/text-image';
-import { release } from '@/src/lib/native/native-handles';
-import {
-  addPluginFilePicker,
-  addPluginFontPicker,
-  addPluginCurve,
-  addPluginGradient,
-  addPluginGroup,
-  addPluginHeader,
-  addPluginSubmenu,
-  type PluginSubmenuOptions,
-  type PluginCurveOptions,
-  type PluginGradientOptions,
-  type PluginGroupOptions,
-  addPluginNumber,
-  addPluginSelect,
-  addPluginSize,
-  addPluginSlider,
-  addPluginText,
-  type PluginFilePickerOptions,
-  type PluginFontPickerOptions,
-  type PluginPicturesOptions,
-  addPluginPictures,
-  type PluginHeaderOptions,
-  type PluginNumberOptions,
-  type PluginSelectOptions,
-  type PluginSizeOptions,
-  type PluginSliderOptions,
-  type PluginTextOptions,
-} from '@/src/lib/plugins/plugin-inspector';
+import { release, sizeOfImage } from '@/src/lib/native/native-handles';
+import { pluginInspectorApi } from '@/src/lib/plugins/plugin-inspector';
 import { aiModelList, aiModelsRequested } from '@/src/state/ai-models';
-import { aiProgress, aiProgress$, setAiPendingNotice, type AiPendingNoticeText } from '@/src/state/ai-progress';
+import { type AiPendingNoticeText, aiProgress, aiProgress$, dropAiTask, finishAiTask, setAiPendingNotice, startAiTask } from '@/src/state/ai-progress';
 import { people$ } from '@/src/state/analysis';
 import { adjustments$ } from '@/src/state/edits';
 import { timeline$ } from '@/src/state/history';
 import { areaRings, areas, areas$, setArea } from '@/src/state/draw-area';
-import { historyReady, historyReady$ } from '@/src/state/project-session';
-import { busy, currentImage } from '@/src/state/session';
+import { currentImage, sessionPhase, sessionPhase$, setBusy } from '@/src/state/session';
 import { setToolAiModel, toolAiModelSelections } from '@/src/state/tool-ai-models';
 import { setToolMessage } from '@/src/state/tool-messages';
 import { AiModel, type AiModel as AiModelType } from '@abra/core';
@@ -66,6 +38,8 @@ import { type ImageLike } from '@abra/core/image';
 import { type MaskLike } from '@abra/core/mask';
 import { aiModelPath, runAiModelAsync, runAiModelGuidedAsync, type AbraImageLike } from '@alakazam/mobile';
 import Rand from 'rand-seed';
+import { errorMessage } from '@/src/lib/utils/error-message';
+import { clamp } from '@/src/lib/utils/clamp';
 export { belongsTo, findFaces } from '@/src/lib/ai/faces';
 export { paintSheet, type Painting } from '@/src/lib/beauty/layers';
 export { makeupMasks as faceMasks } from '@/src/lib/beauty/makeup-masks';
@@ -99,16 +73,9 @@ export const shuffled = (count: number, rand: Rand) => {
  * The width and height of a canvas, or null when there is none or it has been let go. A plugin lets the canvas it made before go as it makes
  * the next, and the app keeps showing the old one until it gets the new, so the canvas on show can be one that is gone.
  */
-const canvasSize = (canvas: CanvasLike | null | undefined) => {
-  try {
-    return canvas ? { width: canvas.width(), height: canvas.height() } : null;
-  } catch {
-    return null;
-  }
-};
 
 /** The width and height of the canvas the plugin returned, or null when the preview has none. */
-const shownCanvasSize = () => canvasSize(pluginEditorCanvas.value);
+const shownCanvasSize = () => sizeOfImage(pluginEditorCanvas.value);
 
 /** How many screen pixels across the dot of a point gizmo is, and how much wider its dark halo is. */
 const POINT_SIZE = 18;
@@ -121,7 +88,7 @@ const POINT_HALO = 8;
 const setPoint = (name: string, point: [number, number], canvas?: CanvasLike) => {
   const gizmos = editorGizmos.value;
   // `previewCanvas` runs before the app shows its canvas, so a plugin names the one it is about to return.
-  const size = canvasSize(canvas) ?? shownCanvasSize();
+  const size = sizeOfImage(canvas) ?? shownCanvasSize();
   if (!gizmos || !size) return;
   const at = [point[0] * size.width, point[1] * size.height];
   const corners = [at, at, at, at];
@@ -138,25 +105,13 @@ const setPoint = (name: string, point: [number, number], canvas?: CanvasLike) =>
 
 /** Plugin-authored controls that the host renders in the plugin editor inspector. */
 export const inspector = {
-  filePicker: (label: string, options: PluginFilePickerOptions) => addPluginFilePicker('unscoped', label, options),
-  slider: (label: string, options: PluginSliderOptions) => addPluginSlider('unscoped', label, options),
-  header: (text: string, options?: PluginHeaderOptions) => addPluginHeader('unscoped', text, options),
-  group: (label: string, options?: PluginGroupOptions) => addPluginGroup('unscoped', label, options),
-  gradient: (label: string, options?: PluginGradientOptions) => addPluginGradient('unscoped', label, options),
-  curve: (label: string, options?: PluginCurveOptions) => addPluginCurve('unscoped', label, options),
-  submenu: (label: string, options?: PluginSubmenuOptions) => addPluginSubmenu('unscoped', label, options),
-  size: (label: string, options?: PluginSizeOptions) => addPluginSize('unscoped', label, options),
-  select: (label: string, options: PluginSelectOptions) => addPluginSelect('unscoped', label, options),
-  number: (label: string, options?: PluginNumberOptions) => addPluginNumber('unscoped', label, options),
+  ...pluginInspectorApi('unscoped'),
   /** Makes the inspector, and the preview, run the plugin's controls again, for a change that did not come from one of them (a tap on the preview, say). */
   refresh: () => pluginEditorRebuild.next(),
   /** Says the canvas the plugin returned was changed in place (a layer moved, turned or scaled), so the preview draws it again at once. A slider says this itself; a change that comes from a gesture says it here. */
   redraw: () => pluginEditorRedraw.next(),
   /** Opens the inspector over the preview, on a screen too narrow to show it beside the preview. It does nothing where the inspector is always showing. */
   open: () => pluginEditorInspectorOpen.next(true),
-  text: (label: string, options?: PluginTextOptions) => addPluginText('unscoped', label, options),
-  fontPicker: (label: string, options?: PluginFontPickerOptions) => addPluginFontPicker('unscoped', label, options),
-  pictures: (label: string, options: PluginPicturesOptions) => addPluginPictures('unscoped', label, options),
 };
 
 /** Generic app capabilities for plugin controls: editor state, AI models and runs, history, and tool feedback. */
@@ -169,7 +124,11 @@ const onPhoto = (point: { x: number; y: number }) => {
   const box = previewBox.value;
   const at =
     shown && box
-      ? computePreviewImagePoint(shown.width, shown.height, box, previewScaleValue.value, previewTranslateValue.value, point, previewRotationValue.value)
+      ? computePreviewImagePoint(
+          shown,
+          { box, scale: previewScaleValue.value, translate: previewTranslateValue.value, rotation: previewRotationValue.value },
+          point,
+        )
       : null;
   return { imageX: at?.x ?? null, imageY: at?.y ?? null };
 };
@@ -272,7 +231,7 @@ export const app = {
       previewPressed$.pipe(map(tap => onPhoto(tap))).subscribe(({ imageX, imageY }) => {
         const size = shownCanvasSize();
         if (!size || imageX === null || imageY === null) return;
-        const share = (value: number) => Math.min(Math.max(value, 0), 1);
+        const share = (value: number) => clamp(value, 0, 1);
         const point: [number, number] = [share(imageX / size.width), share(imageY / size.height)];
         setPoint(name, point);
         onPick(point);
@@ -332,17 +291,17 @@ export const app = {
   },
   editor: {
     currentImage: () => currentImage.value,
-    hasHistory: () => historyReady.value,
+    hasHistory: () => sessionPhase.value.kind === 'ready',
     flush: () => flushFullReplay(),
     area: (key: string) => areaRings(areas.value, key),
     setArea: (key: string, rings: number[][][]) => setArea(key, rings),
-    setBusy: (value: boolean) => busy.next(value),
+    setBusy: (value: boolean) => setBusy('plugin', value),
     replaceImage: (image: AbraImageLike, result: ImageLike) =>
-      image.replaceWith(result as Parameters<AbraImageLike['replaceWith']>[0]),
+      image.replaceWith(result),
     subjects: () => framedPeople() ?? [],
     /** Gives `change` a copy of the current image and, when it returns true, makes the copy the new current image. The copy is released either way. */
     edit: (change: (photo: ImageLike) => boolean | Promise<boolean>): boolean | Promise<boolean> => {
-      if (!historyReady.value) return false;
+      if (sessionPhase.value.kind !== 'ready') return false;
       flushFullReplay();
       const image = currentImage.value;
       if (!image) return false;
@@ -354,7 +313,7 @@ export const app = {
         release(photo);
       };
       const commit = (changed: boolean) => {
-        if (changed) image.replaceWith(photo as Parameters<AbraImageLike['replaceWith']>[0]);
+        if (changed) image.replaceWith(photo);
         return changed;
       };
       try {
@@ -375,7 +334,7 @@ export const app = {
   events: {
     areas: areas$,
     history: timeline$,
-    historyReady: historyReady$,
+    historyReady: sessionPhase$.pipe(map(phase => phase.kind === 'ready'), distinctUntilChanged()),
     adjustments: adjustments$,
     people: people$,
     aiProgress: aiProgress$,
@@ -435,18 +394,18 @@ export const app = {
      * the message under `key`, led by `failure`, and gives false.
      */
     job: async (options: { key: string; progress: string; notice: AiPendingNoticeText; failure: string }, work: () => Promise<void>): Promise<boolean> => {
-      busy.next(true);
+      setBusy(`ai-job:${options.key}`, true);
       setToolMessage(options.key, null);
       setAiPendingNotice(options.notice);
       try {
         await app.ai.withProgress(options.progress, work);
         return true;
       } catch (error) {
-        setToolMessage(options.key, `${options.failure}: ${error instanceof Error ? error.message : String(error)}`);
+        setToolMessage(options.key, `${options.failure}: ${errorMessage(error)}`);
         return false;
       } finally {
         setAiPendingNotice(null);
-        busy.next(false);
+        setBusy(`ai-job:${options.key}`, false);
       }
     },
     prepareModel: (owner: string, role: string) =>
@@ -484,7 +443,7 @@ params:
   mask_classes: [${spec.maskClasses.join(', ')}]
 classes: [${spec.classes.join(', ')}]
 `;
-      const output = await app.ai.withManifest(role, manifest, model => runAiModelAsync(model, photo as Parameters<typeof runAiModelAsync>[1]));
+      const output = await app.ai.withManifest(role, manifest, model => runAiModelAsync(model, photo));
       try {
         const mask = output.mask();
         if (mask.bounds(0)) return mask;
@@ -496,15 +455,15 @@ classes: [${spec.classes.join(', ')}]
     },
     /** Runs an image model directly and returns its typed model result. */
     run: (model: AiModelType, image: ImageLike) =>
-      runAiModelAsync(model, image as Parameters<typeof runAiModelAsync>[1]),
+      runAiModelAsync(model, image),
     runGuided: (model: AiModelType, image: ImageLike, mask: MaskLike) =>
       runAiModelGuidedAsync(
         model,
-        image as Parameters<typeof runAiModelGuidedAsync>[1],
-        mask as Parameters<typeof runAiModelGuidedAsync>[2],
+        image,
+        mask,
       ),
     withProgress: async <T>(key: string, work: () => Promise<T>): Promise<T> => {
-      aiProgress.next({ ...aiProgress.value, [key]: null });
+      startAiTask(key);
       let failed = false;
       try {
         return await work();
@@ -512,8 +471,8 @@ classes: [${spec.classes.join(', ')}]
         failed = true;
         throw error;
       } finally {
-        const { [key]: _finished, ...others } = aiProgress.value;
-        aiProgress.next(failed ? others : { ...aiProgress.value, [key]: 1 });
+        if (failed) dropAiTask(key);
+        else finishAiTask(key);
       }
     },
   },

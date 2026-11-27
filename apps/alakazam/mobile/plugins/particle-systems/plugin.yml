@@ -20,10 +20,15 @@ contributes:
 store:
   tags: [particles, effects, overlay]
 
+assets:
+  - assets/sprites/
+
 files:
   - path: particle-maker.js
-    sha256: acc9bafadf4e8a8311953f0fc724143deacfc90d1c43d2d2ba6a69532d2ee75e
+    sha256: fe797d943d58f4ec85fef097089470db0bc2e9a2bbb7b56430e93b9f1b89605a
   - path: README.md
     sha256: 78c82b68ee9d46d6ce97b28de3a752c015d5d37a64e94ba581827ec16304a0d9
   - path: CHANGELOG.md
     sha256: 399903b7ec0b94510acda6e76522b8f2cc6d21d8771efbd393ded4e075268507
+  - path: assets/sprites/smoke/smoke.avif
+    sha256: b01a2eed6501a2ee2f5b14949da46eec57280715e840958f43e5ced12e9deea9

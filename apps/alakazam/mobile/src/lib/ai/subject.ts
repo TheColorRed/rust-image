@@ -12,7 +12,7 @@ import {
 import { detectPeople } from '@/src/lib/ai/analysis';
 import { missingModels } from '@/src/lib/ai/ai-model-availability';
 import { EDGE_REFINEMENT, SKIN_SEGMENTATION } from '@/src/lib/ai/faces';
-import { aiProgress } from '@/src/state/ai-progress';
+import { aiProgress, dropAiTask, finishAiTask, reportAiTask, startAiTask } from '@/src/state/ai-progress';
 import { release } from '@/src/lib/native/native-handles';
 import { preloadSession } from '@/src/lib/editor/editor-preloads';
 
@@ -21,15 +21,14 @@ const PARTS_MARGIN = 0.1;
 /** How far each part follows the edges of the photo, as a share of the people's size. */
 const PARTS_FOLLOW = 0.012;
 
-const destroy = (mask: MaskLike) => release(mask);
-
 /**
  * The cutout of the people in a photo, as a mask of the whole photo (`subject`): white on the people, black elsewhere. With the body model on
  * this device it also gives the parts of the people, each followed to the edges of the photo and kept inside the cutout: `hair`, `skin`,
  * `clothes` and `accessories`. The cutout includes the accessories (a hat the person finder left out), so every part is inside it. The person finder gives a
  * rough mask for each person, which are joined, and the edge refinement model, when it is on this device, decides the pixels along their
- * edge, hair included. Without that model the rough masks are the cutout. Nothing when the person finder is not on this device or finds
- * nobody, which a caller answers by not using a cutout. It runs in the background as a `preload`, once for a photo.
+ * edge, hair included. Without that model the rough masks are the cutout. An empty set when it finds nobody, and nothing when the person
+ * finder is not on this device (so it runs once it is); a caller answers either by not using a cutout. It runs in the background as a
+ * `preload`, once for a photo.
  */
 export const subjectMask = async (photo: ImageLike): Promise<Record<string, MaskLike> | undefined> => {
   if (!personDetectionDownloaded()) return undefined;
@@ -37,7 +36,7 @@ export const subjectMask = async (photo: ImageLike): Promise<Record<string, Mask
   const session = preloadSession();
   const state = new ImageWorkState();
   const temporary: MaskLike[] = [];
-  aiProgress.next({ ...aiProgress.value, subject: null });
+  startAiTask('subject');
   const stopWatching = watchForStalls('cutting out the people');
   // Development: how long each phase held the JavaScript thread or waited, to see which one makes the screen slow.
   let phaseStarted = Date.now();
@@ -47,7 +46,7 @@ export const subjectMask = async (photo: ImageLike): Promise<Record<string, Mask
   };
   try {
     // The people are found once for the photo and shared, so their masks are not freed here.
-    const found = await detectPeople(mine as Parameters<typeof detectPeople>[0], { silent: true });
+    const found = await detectPeople(mine, { silent: true });
     if (session !== preloadSession()) return undefined;
     phase('found the people');
     const rough = await maximumMasksAsync(
@@ -56,9 +55,11 @@ export const subjectMask = async (photo: ImageLike): Promise<Record<string, Mask
       mine.height(),
     );
     if (session !== preloadSession()) return undefined;
+    // Nobody in the photo is an answer, kept and saved like a cutout: an empty set. Nothing would read as "could not run" and the
+    // cutout would be looked for again on every redraw of a control that uses it (each move of a gradient handle).
     if (!rough) {
-      aiProgress.next({ ...aiProgress.value, subject: 1 });
-      return undefined;
+      finishAiTask('subject');
+      return {};
     }
     temporary.push(rough);
     phase('joined the rough masks');
@@ -73,10 +74,10 @@ export const subjectMask = async (photo: ImageLike): Promise<Record<string, Mask
         const share = Math.round(state.share() * 100) / 100;
         if (share === shown) return;
         shown = share;
-        aiProgress.next({ ...aiProgress.value, subject: share });
+        reportAiTask('subject', share);
       }, 80);
       try {
-        subject = await edgeMatteAsync(mine as Parameters<typeof edgeMatteAsync>[0], rough as Parameters<typeof edgeMatteAsync>[1], state);
+        subject = await edgeMatteAsync(mine, rough, state);
         if (subject) temporary.push(subject);
       } finally {
         clearInterval(poll);
@@ -90,8 +91,8 @@ export const subjectMask = async (photo: ImageLike): Promise<Record<string, Mask
     if (missingModels([SKIN_SEGMENTATION]).length === 0) {
       phase('preparing the body parts');
       const parts = await fitBodyPartsAsync(
-        mine as Parameters<typeof fitBodyPartsAsync>[0],
-        result as Parameters<typeof fitBodyPartsAsync>[1],
+        mine,
+        result,
         PARTS_MARGIN,
         PARTS_FOLLOW,
         0.002,
@@ -100,7 +101,7 @@ export const subjectMask = async (photo: ImageLike): Promise<Record<string, Mask
       if (session !== preloadSession()) return undefined;
       phase('fitted the body parts');
       if (parts.length === 5) {
-        const [whole, hair, skin, clothes, accessories] = parts as MaskLike[];
+        const [whole, hair, skin, clothes, accessories] = parts;
         temporary.push(...parts);
         masks.subject = whole;
         masks.hair = hair;
@@ -110,18 +111,17 @@ export const subjectMask = async (photo: ImageLike): Promise<Record<string, Mask
         phase('followed the edges and fitted the parts');
       }
     }
-    aiProgress.next({ ...aiProgress.value, subject: 1 });
+    finishAiTask('subject');
     const transferred = new Set(Object.values(masks));
     temporary.splice(0, temporary.length, ...temporary.filter(mask => !transferred.has(mask)));
     return masks;
   } catch (error) {
     stopWatching();
-    const { subject: _failed, ...others } = aiProgress.value;
-    aiProgress.next(others);
+    dropAiTask('subject');
     throw error;
   } finally {
     stopWatching();
-    temporary.forEach(destroy);
+    release(...temporary);
     release(state);
     release(mine);
   }

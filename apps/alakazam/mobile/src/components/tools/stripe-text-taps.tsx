@@ -37,7 +37,7 @@ export function StripeTextTaps() {
   const box = useObservable(previewBox$, previewBox.value);
   const scale = useObservable(previewScaleValue$, previewScaleValue.value);
   const translate = useObservable(previewTranslateValue$, previewTranslateValue.value);
-  const turn = useObservable(previewRotationValue$, previewRotationValue.value);
+  const rotation = useObservable(previewRotationValue$, previewRotationValue.value);
   const image = useObservable(currentImage$, currentImage.value);
 
   // Where the text is on the photo, worked out again only when an edit or the photo changes (it makes the text pictures, which a drag of the
@@ -68,16 +68,12 @@ export function StripeTextTaps() {
     const down = [-Math.sin(radians), Math.cos(radians)] as const;
     const corner = (sideways: number, downwards: number) =>
       computePreviewScreenPoint(
-        image.width(),
-        image.height(),
-        box,
-        scale,
-        translate,
+        { width: image.width(), height: image.height() },
+        { box, scale, translate, rotation },
         {
           x: (text.x + along[0] * sideways * (text.width / 2) + down[0] * downwards * (text.height / 2)) / image.width(),
           y: (text.y + along[1] * sideways * (text.width / 2) + down[1] * downwards * (text.height / 2)) / image.height(),
         },
-        turn,
       );
     const [topLeft, topRight, bottomLeft] = [corner(-1, -1), corner(1, -1), corner(-1, 1)];
     return {

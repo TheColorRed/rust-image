@@ -9,7 +9,7 @@ import {
   previewBox,
   previewCircleMode,
   previewCircleMode$,
-  previewCircling,
+  claimPreviewFingers,
   previewControlsCover,
   previewFit,
   previewFit$,
@@ -55,6 +55,7 @@ import {
 } from 'react-native';
 import { useObservable } from 'react-rx';
 import { debounceTime } from 'rxjs/operators';
+import { clamp } from '@/src/lib/utils/clamp';
 
 const ICON = '#fff';
 
@@ -88,7 +89,6 @@ export function ViewControls({ placement = 'overlay' }: { placement?: 'overlay' 
   const move = panOverride ? { label: `Pan: locked by ${panOverride.tool}`, icon: Lock } : MOVE_MODES[moveMode];
   const MoveIcon = move.icon;
   const circling = useObservable(previewCircleMode$, previewCircleMode.value);
-  const setCircling = (on: boolean) => previewCircleMode.next(on);
   const drawHint = useDrawAreaHint();
   const zoomed = Math.abs(zoom - 1) > 0.01;
   const turned = Math.abs(turn) > 0.01;
@@ -122,7 +122,7 @@ export function ViewControls({ placement = 'overlay' }: { placement?: 'overlay' 
                 accessibilityLabel="Circle to zoom"
                 style={[styles.segment, circling && styles.pillOn]}
                 hitSlop={8}
-                onPress={() => setCircling(!circling)}
+                onPress={() => previewCircleMode.next(!circling)}
               >
                 <ZoomIn color={ICON} size={16} />
                 <Text style={styles.label}>Circle to zoom</Text>
@@ -245,7 +245,7 @@ function ZoomPercent({ label, percent }: { label: string; percent: number }) {
   const choose = (size: number | 'fit') => {
     close();
     if (size === 'fit') return springPreview({ x: 0, y: 0, scale: 1 });
-    const next = Math.min(MAX_PREVIEW_ZOOM, Math.max(previewZoomFloor.value, size / 100 / previewFit.value));
+    const next = clamp(size / 100 / previewFit.value, previewZoomFloor.value, MAX_PREVIEW_ZOOM);
     const ratio = next / previewScaleValue.value;
     springPreview({ x: previewTranslateValue.value.x * ratio, y: previewTranslateValue.value.y * ratio, scale: next });
   };
@@ -341,10 +341,7 @@ export function CircleToZoomOverlay() {
   };
   const finish = useRef(onDone);
   finish.current = onDone;
-  useEffect(() => {
-    previewCircling.next(true);
-    return () => previewCircling.next(false);
-  }, []);
+  useEffect(() => claimPreviewFingers('circle'), []);
 
   const responder = useMemo(
     () =>

@@ -3,7 +3,7 @@ use std::{
   fmt::{self, Display, Formatter},
 };
 
-use crate::{Color, Harmony, ColorInterpolation};
+use crate::{Color, ColorInterpolation, Harmony, Table};
 
 #[derive(Clone, Debug, Copy, Default, PartialEq)]
 /// The color stops for a gradient.
@@ -206,6 +206,19 @@ impl Gradient {
     start.color.mix(end.color, t, self.interpolation)
   }
 
+  /// The colors of the gradient at many times in one call, as a [`Table`] with the fields `red`, `green`, `blue` and `alpha` (0 to 255) and a row for
+  /// each time, in order: the color [`Gradient::color_at`] gives at each. It is how a table of colors over a life, or a color for each of thousands of
+  /// things, is made without a call for each.
+  /// - `p_times`: The times, from 0 to 1.
+  pub fn colors_at(&self, p_times: &[f32]) -> Table {
+    let mut values = Vec::with_capacity(p_times.len() * 4);
+    for time in p_times {
+      let (red, green, blue, alpha) = self.color_at(*time).rgba();
+      values.extend([red as f32, green as f32, blue as f32, alpha as f32]);
+    }
+    Table::new(&["red", "green", "blue", "alpha"], values)
+  }
+
   /// A gradient with this one's colors and its own alpha taken from `p_alphas` instead, so the colors and how solid they are can be placed
   /// independently (a color stop at 0 and 1, and a gradient that fades out in the middle). The result has a stop at every place either has
   /// one: this gradient's stops keep their own colors (and hard edges), with the alpha the stops give there, and each alpha stop where the
@@ -278,6 +291,19 @@ impl<'a> From<Gradient> for Cow<'a, Gradient> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn many_colors_at_once_are_the_colors_one_at_a_time() {
+    let gradient = Gradient::new(vec![ColorStop::new(Color::from_rgba(255, 0, 0, 255), 0.0), ColorStop::new(Color::from_rgba(0, 0, 255, 0), 1.0)]);
+    let times = [0.0, 0.25, 0.5, 1.0, 2.0, -1.0];
+    let table = gradient.colors_at(&times);
+    assert_eq!((table.len(), table.fields()), (6, &["red", "green", "blue", "alpha"].map(String::from)[..]));
+    for (row, time) in table.rows().zip(times) {
+      let (red, green, blue, alpha) = gradient.color_at(time).rgba();
+      assert_eq!(row, [red as f32, green as f32, blue as f32, alpha as f32]);
+    }
+    assert!(gradient.colors_at(&[]).is_empty());
+  }
   use crate::{ColorSpace, HueDirection};
 
   #[test]

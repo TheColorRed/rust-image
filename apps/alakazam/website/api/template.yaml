@@ -1,0 +1,43 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Alakazam API (Hono on AWS Lambda), used by the mobile and desktop apps.
+
+Resources:
+  AlakazamApi:
+    Type: AWS::Serverless::Function
+    Properties:
+      # `npm run build` bundles lambda.ts and everything it uses into dist/index.mjs.
+      CodeUri: dist/
+      Handler: index.handler
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      MemorySize: 512
+      # Making a picture takes several seconds, far past Lambda's 3 second default.
+      Timeout: 60
+      Environment:
+        Variables:
+          NODE_OPTIONS: --enable-source-maps
+      # A Function URL, not API Gateway: API Gateway gives up after 29 seconds.
+      FunctionUrlConfig:
+        AuthType: NONE
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: bedrock:InvokeModel
+              # The services are `us.` cross-region inference profiles: calling one needs the profile
+              # here and the models in every US region the profile can send the call to.
+              Resource:
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.stability.*
+                - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/stability.*
+            # Stability's models are sold through AWS Marketplace: Bedrock checks the account's subscription when one is
+            # called, and makes it on the first call, as the caller. Without these the call is refused (AccessDeniedException).
+            - Effect: Allow
+              Action:
+                - aws-marketplace:ViewSubscriptions
+                - aws-marketplace:Subscribe
+              Resource: '*'
+
+Outputs:
+  ApiUrl:
+    Description: The address the apps call (pass it to createStabilityService).
+    Value: !GetAtt AlakazamApiUrl.FunctionUrl

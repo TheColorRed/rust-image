@@ -5,6 +5,7 @@ export const splitToneControl = {
   kind: 'slider',
   key: 'action-split-tone',
   label: 'Split Tone',
+  examples: ['split tone', 'different colors in the shadows and highlights', 'teal and orange', 'tint the darks and lights'],
   min: 0,
   max: 1,
   step: 0.01,

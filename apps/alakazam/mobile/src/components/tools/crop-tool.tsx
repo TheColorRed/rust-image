@@ -67,8 +67,8 @@ import {
   springPreview,
   type PreviewBox,
 } from '@/src/state/gestures';
-import { historyReady } from '@/src/state/project-session';
-import { currentImage } from '@/src/state/session';
+import { currentImage, sessionPhase } from '@/src/state/session';
+import { type PreviewView } from '@/src/lib/editor/preview-coordinates';
 
 /** Size (dp) of the square a corner handle can be grabbed in, and of the bracket drawn inside it. */
 const HANDLE_HIT = 44;
@@ -85,13 +85,8 @@ function photoSize(): Photo | null {
   return { width: image.width(), height: image.height() };
 }
 
-/** How the preview shows the photo: its box, zoom, pan, and turn. The crop frame is placed against a view. */
-interface CropView {
-  box: PreviewBox;
-  scale: number;
-  translate: { x: number; y: number };
-  turn: number;
-}
+/** How the preview shows the photo, with its rotation always known. The crop frame is placed against a view. */
+type CropView = Required<PreviewView>;
 
 /** The view the preview is showing now, or `null` while there is no box. */
 function liveView(box: PreviewBox | null = previewBox.value): CropView | null {
@@ -100,18 +95,18 @@ function liveView(box: PreviewBox | null = previewBox.value): CropView | null {
     box,
     scale: previewScaleValue.value,
     translate: previewTranslateValue.value,
-    turn: previewRotationValue.value,
+    rotation: previewRotationValue.value,
   };
 }
 
 /** A crop, as a part of the turned photo, placed on the screen in `view`. */
 function placeIn(rect: CropRect, photo: Photo, view: CropView): ScreenRect {
-  return cropToScreen(rect, photo, view.box, view.scale, view.translate, view.turn);
+  return cropToScreen(rect, photo, view);
 }
 
 /** The part of the turned photo that a frame on the screen covers in `view`. */
 function readFrom(frame: ScreenRect, photo: Photo, view: CropView): CropRect {
-  return screenToCrop(frame, photo, view.box, view.scale, view.translate, view.turn);
+  return screenToCrop(frame, photo, view);
 }
 
 /** The crop frame as a part of the photo, in the view it is showing, or `null` if there is no frame yet. */
@@ -145,7 +140,7 @@ function handleArea(box: PreviewBox): ScreenRect {
  * gestures row.
  */
 function visibleCropBounds(photo: Photo, view: CropView): CropRect {
-  return screenToCrop(safeArea(view.box), photo, view.box, view.scale, view.translate, view.turn);
+  return screenToCrop(safeArea(view.box), photo, view);
 }
 
 /**
@@ -155,11 +150,11 @@ function visibleCropBounds(photo: Photo, view: CropView): CropRect {
 function dragBounds(photo: Photo, view: CropView): CropRect {
   const { box } = view;
   const whole = { left: 0, top: 0, right: box.width, bottom: box.height };
-  return screenToCrop(whole, photo, box, view.scale, view.translate, view.turn);
+  return screenToCrop(whole, photo, { ...view, box });
 }
 
 /** Sets the aspect the crop holds to, and refits the frame to it. */
-export function chooseCropAspect(aspect: CropAspect) {
+function chooseCropAspect(aspect: CropAspect) {
   cropAspect.next(aspect);
   const photo = photoSize();
   const view = liveView();
@@ -167,9 +162,9 @@ export function chooseCropAspect(aspect: CropAspect) {
   if (!photo || !view || !current) return;
   const bounds = visibleCropBounds(photo, view);
   const fitted = fitCropInTurn(
-    fitCropToAspect(current, aspectRatio(aspect, photo), turnedPhoto(photo, view.turn), bounds),
+    fitCropToAspect(current, aspectRatio(aspect, photo), turnedPhoto(photo, view.rotation), bounds),
     photo,
-    view.turn,
+    view.rotation,
     bounds,
   );
   cropFrame.next(placeIn(fitted, photo, view));
@@ -191,16 +186,7 @@ function zoomToSmallerCrop(start: CropRect): boolean {
   const frame = cropFrame.value;
   const view = liveView();
   if (!current || !frame || !view || cropArea(current) >= cropArea(start)) return false;
-  const zoom = zoomToFrame(
-    frame,
-    view.box,
-    view.scale,
-    view.translate,
-    view.turn,
-    CROP_ZOOM_FILL,
-    MAX_PREVIEW_ZOOM,
-    safeArea(view.box),
-  );
+  const zoom = zoomToFrame(frame, view, CROP_ZOOM_FILL, MAX_PREVIEW_ZOOM, safeArea(view.box));
   if (!zoom) return false;
   followingZoom = current;
   springPreview(zoom);
@@ -220,14 +206,14 @@ function slideToSafeArea(): boolean {
   if (!current || !frame || !photo || !view) return false;
   const area = handleArea(view.box);
   // The photo's own edges are the limit when they are inside the handle area, so the crop meets the photo's corner, not a gap short of it.
-  const bounds = photoBoundsOnScreen(photo, view.box, view.scale, view.translate, view.turn);
+  const bounds = photoBoundsOnScreen(photo, view);
   const onPhoto = {
     left: Math.max(area.left, bounds.left),
     top: Math.max(area.top, bounds.top),
     right: Math.min(area.right, bounds.right),
     bottom: Math.min(area.bottom, bounds.bottom),
   };
-  const pan = slideFrameInto(frame, view.scale, view.translate, view.turn, onPhoto);
+  const pan = slideFrameInto(frame, view, onPhoto);
   if (!pan) return zoomOutToSafeArea();
   followingZoom = current;
   springPreview({ scale: view.scale, x: pan.x, y: pan.y });
@@ -243,15 +229,7 @@ function zoomOutToSafeArea(): boolean {
   const frame = cropFrame.value;
   const view = liveView();
   if (!current || !frame || !view) return false;
-  const zoom = zoomOutToFrame(
-    frame,
-    view.box,
-    view.scale,
-    view.translate,
-    view.turn,
-    previewZoomFloor.value,
-    handleArea(view.box),
-  );
+  const zoom = zoomOutToFrame(frame, view, previewZoomFloor.value, handleArea(view.box));
   if (!zoom) return false;
   followingZoom = current;
   springPreview(zoom);
@@ -322,10 +300,7 @@ export function CropGizmos() {
           const pan = panToKeepPoint(
             { x: fromLeft ? start.right : start.left, y: fromTop ? start.bottom : start.top },
             photo,
-            view.box,
-            view.scale,
-            view.translate,
-            view.turn,
+            view,
             nextScale,
           );
           previewScale.value.setValue(nextScale);
@@ -355,11 +330,11 @@ export function CropGizmos() {
           which,
           dx,
           dy,
-          turnedPhoto(photo, view.turn),
+          turnedPhoto(photo, view.rotation),
           aspectRatio(cropAspect.value, photo),
           bounds,
         );
-        return fitCropInTurn(moved, photo, view.turn, bounds);
+        return fitCropInTurn(moved, photo, view.rotation, bounds);
       });
     return {
       'top-left': corner('top-left'),
@@ -524,7 +499,7 @@ function placeFullFrame(scale: number, translate: { x: number; y: number }) {
   }
   const target: CropView = { ...view, scale, translate };
   const bounds = visibleCropBounds(photo, target);
-  cropFrame.next(placeIn(fitCropInTurn(FULL_CROP, photo, target.turn, bounds), photo, target));
+  cropFrame.next(placeIn(fitCropInTurn(FULL_CROP, photo, target.rotation, bounds), photo, target));
 }
 
 /** The preview's zoom and pan limit while the crop is open: the photo must keep covering the frame, so no edge shows past it. */
@@ -533,7 +508,7 @@ function keepFrameCovered(scale: number, translate: { x: number; y: number }) {
   const photo = photoSize();
   const box = previewBox.value;
   if (!frame || !photo || !box) return { scale, x: translate.x, y: translate.y };
-  return coverCropFrame(frame, photo, box, scale, translate);
+  return coverCropFrame(frame, photo, { box, scale, translate });
 }
 
 /**
@@ -551,7 +526,7 @@ function refitFrame(view: CropView, from: PreviewBox = view.box, clamp = true) {
     return;
   }
   const bounds = visibleCropBounds(photo, view);
-  cropFrame.next(placeIn(fitCropInTurn(inPhoto, photo, view.turn, bounds), photo, view));
+  cropFrame.next(placeIn(fitCropInTurn(inPhoto, photo, view.rotation, bounds), photo, view));
 }
 
 /**
@@ -626,7 +601,7 @@ export function CropToolController() {
           const box = previewBox.value;
           const photo = photoSize();
           if (!open || !box || !photo) return;
-          const view: CropView = { box, scale, translate, turn };
+          const view: CropView = { box, scale, translate, rotation: turn };
           const rect = followingZoom;
           if (rect) {
             cropFrame.next(placeIn(rect, photo, view));
@@ -643,7 +618,7 @@ export function CropToolController() {
         // The crop is cut from the full-size photo, so it must have this edit's full-size version first.
         flushFullReplay();
         // Until the history is built the image is a project's saved picture, and cutting it would be lost.
-        if (!currentImage.value || !historyReady.value) return;
+        if (!currentImage.value || sessionPhase.value.kind !== 'ready') return;
         const rect = frameInPhoto();
         const turn = previewRotationValue.value;
         const turned = Math.abs(turn) > TURN_EPSILON;

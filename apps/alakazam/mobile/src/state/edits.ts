@@ -96,6 +96,5 @@ export const isSkinControlFocused$ = focusedControlKey$.pipe(
   distinctUntilChanged(),
 );
 export const wasBlemishToolFocused = new BehaviorSubject(false);
-export const wasBlemishToolFocused$ = wasBlemishToolFocused.asObservable();
 
 // #endregion

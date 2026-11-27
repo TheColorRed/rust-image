@@ -1,6 +1,6 @@
 [package]
 name = "surface"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 description = "Surfaces that frames are drawn on, looked up by id: native windows, and views owned by a host application."
 

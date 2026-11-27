@@ -1,6 +1,6 @@
-use abra::abra_core::{CurveRange, Image};
-use abra::animation::prelude::{Ensemble, EnsembleOptions, HISTORY_POINT_VALUES, MEMBER_VALUES, Motion, POSE_VALUES, PoseNoise, Schedule, SpeedResponse};
-use abra::drawing::prelude::{Blend, Sprites, sprites};
+use abra::abra_core::{CurveRange, Image, Table};
+use abra::animation::prelude::{Ensemble, EnsembleOptions, Motion, PoseNoise, Schedule, SpeedResponse};
+use abra::drawing::prelude::{Blend, SpriteBatch, Sprites, TrailBatch, sprites};
 
 /// How the particles of one swarm are drawn, besides where they are.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,9 +21,6 @@ impl Default for SwarmStyle {
   }
 }
 
-/// How many numbers describe one particle in [`Swarm::new`] (see `animation::MEMBER_VALUES`).
-pub const PARTICLE_VALUES: usize = MEMBER_VALUES;
-
 /// Many particles that live and die together, made once and drawn at any moment of their life in one call: [`Swarm::sprites`] works out how every
 /// particle looks (with the `animation` crate) and hands them to the drawing library as the sprites and trails to draw. A swarm can have swarms
 /// born from its particles. Each swarm has a group, a whole number, which says which texture its particles are drawn as.
@@ -35,21 +32,21 @@ pub struct Swarm {
 }
 
 impl Swarm {
-  /// A swarm of the particles in `p_values`, [`PARTICLE_VALUES`] numbers for each (see `animation::Ensemble::new`), that move as `p_motion` says. The
-  /// size, opacity, rotation and hue are ranges of the life, read with each particle's pick. `p_looping` says whether the progress goes round and
-  /// round, `p_trail` how far back along its path a particle leaves a streak (as a share of its life, 0 for none) and `p_trail_fade` how much the
-  /// streak fades toward its tail.
+  /// A swarm of the particles in a table (see `animation::MEMBER_FIELDS` and `animation::Ensemble::new` for what it reads), that move as `p_motion`
+  /// says. The size, opacity, rotation and hue are ranges of the life, read with each particle's pick. `p_looping` says whether the progress goes
+  /// round and round, `p_trail` how far back along its path a particle leaves a streak (as a share of its life, 0 for none) and `p_trail_fade` how
+  /// much the streak fades toward its tail.
   ///
   /// # Panics
-  /// When the length of `p_values` is not a whole number of particles.
+  /// When the table has no `born_x` or `born_y` field, or part of a start color.
   #[allow(clippy::too_many_arguments)]
   pub fn new(
-    p_motion: Motion, p_values: &[f32], p_looping: bool, p_trail: f32, p_trail_fade: f32, p_group: u32, p_style: SwarmStyle, p_size: CurveRange,
+    p_motion: Motion, p_members: &Table, p_looping: bool, p_trail: f32, p_trail_fade: f32, p_group: u32, p_style: SwarmStyle, p_size: CurveRange,
     p_opacity: CurveRange, p_rotation: CurveRange, p_hue: CurveRange,
   ) -> Swarm {
     let options = EnsembleOptions { looping: p_looping, history: p_trail, history_fade: p_trail_fade, tag: p_group };
     Swarm {
-      ensemble: Ensemble::new(p_motion, p_values, options, p_size, p_opacity, p_rotation, p_hue),
+      ensemble: Ensemble::new(p_motion, p_members, options, p_size, p_opacity, p_rotation, p_hue),
       styles: vec![(p_group, p_style)],
     }
   }
@@ -122,39 +119,20 @@ impl Swarm {
     let frame = self.ensemble.evaluate(p_progress);
     let mut batch = sprites();
     for run in &frame.histories {
-      // The streak is as wide as the particle is across.
-      let mut values = Vec::with_capacity(run.values.len());
-      for point in run.values.chunks_exact(HISTORY_POINT_VALUES) {
-        values.extend([point[0], point[1], point[2] * 2.0, point[3], point[4], point[5], point[6]]);
-      }
-      batch = batch.add_trail_values(&values, &run.lengths, self.style(run.tag).trail_hardness, p_blend);
+      // The streak is as wide as the particle is across, and the table of its places is the one the renderer reads.
+      batch = batch.add_trails(&run.points, TrailBatch::new().with_blend(p_blend).with_hardness(self.style(run.tag).trail_hardness));
     }
     for run in &frame.poses {
       let style = self.style(run.tag);
-      let mut values = Vec::with_capacity(run.values.len() / POSE_VALUES * 16);
-      for pose in run.values.chunks_exact(POSE_VALUES) {
-        let (born_x, born_y) = if style.picture_color { (pose[8], pose[9]) } else { (0.0, 0.0) };
-        values.extend([
-          pose[0],
-          pose[1],
-          pose[2],
-          pose[3],
-          pose[4],
-          pose[5],
-          pose[6],
-          style.hardness,
-          pose[7],
-          if style.picture_color { 1.0 } else { 0.0 },
-          born_x,
-          born_y,
-          pose[10],
-          style.frames.0 as f32,
-          style.frames.1 as f32,
-          pose[11],
-        ]);
+      let mut sprites = SpriteBatch::new()
+        .with_blend(p_blend)
+        .with_hardness(style.hardness)
+        .with_frames(style.frames.0, style.frames.1)
+        .with_picture_color(style.picture_color);
+      if let Some(texture) = p_textures.get(run.tag as usize).and_then(|texture| texture.clone()) {
+        sprites = sprites.with_texture(texture);
       }
-      let texture = p_textures.get(run.tag as usize).and_then(|texture| texture.clone());
-      batch = batch.add_sprite_values(&values, p_blend, texture);
+      batch = batch.add_sprites(&run.poses, sprites);
     }
     batch
   }
@@ -163,18 +141,24 @@ impl Swarm {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use abra::animation::prelude::MEMBER_FIELDS;
 
-  /// A particle's numbers: born at `x`, 10, no motion of its own, no start color.
-  fn particle(p_x: f32) -> Vec<f32> {
-    let mut values = vec![p_x, 10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-    values.extend([0.0, 0.0, 0.5, 0.5, 0.5, 0.5]);
-    values.extend([0.0, 0.0, 0.0, 0.0, 0.0]);
-    values
+  /// The particles born at each `x` (and 10), with no motion of their own and no start color, as a table: every field but the color.
+  fn particles(p_xs: &[f32]) -> Table {
+    let values: Vec<f32> = p_xs
+      .iter()
+      .flat_map(|x| {
+        let mut values = vec![*x, 10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        values.extend([0.0, 0.0, 0.5, 0.5, 0.5, 0.5]);
+        values
+      })
+      .collect();
+    Table::new(&MEMBER_FIELDS[..17], values)
   }
 
-  fn swarm(p_values: &[f32], p_trail: f32, p_group: u32, p_style: SwarmStyle) -> Swarm {
+  fn swarm(p_members: &Table, p_trail: f32, p_group: u32, p_style: SwarmStyle) -> Swarm {
     let moving = Motion::new().with_velocity(40.0, 0.0);
-    Swarm::new(moving, p_values, false, p_trail, 1.0, p_group, p_style, 4.0.into(), 0.5.into(), 0.0.into(), 0.0.into())
+    Swarm::new(moving, p_members, false, p_trail, 1.0, p_group, p_style, 4.0.into(), 0.5.into(), 0.0.into(), 0.0.into())
   }
 
   fn picture() -> Image {
@@ -191,7 +175,7 @@ mod tests {
     sheet.set_rgba(pixels);
     let thrown = |age: f32| {
       let moving = Motion::new().with_velocity(40.0, 0.0);
-      let swarm = Swarm::new(moving, &particle(8.0), false, 0.0, 1.0, 0, SwarmStyle::default(), 4.0.into(), 1.0.into(), 0.0.into(), 0.0.into())
+      let swarm = Swarm::new(moving, &particles(&[8.0]), false, 0.0, 1.0, 0, SwarmStyle::default(), 4.0.into(), 1.0.into(), 0.0.into(), 0.0.into())
         .with_velocity_stretch(0.05)
         .with_frames(2, 1, 1.0);
       let mut image = picture();
@@ -209,7 +193,7 @@ mod tests {
     use abra::drawing::prelude::{Sprite, SpriteTrail, TrailPoint};
     use abra::options::prelude::Effect;
     let style = SwarmStyle { hardness: 0.25, trail_hardness: 0.8, ..SwarmStyle::default() };
-    let batch = swarm(&particle(2.0), 0.5, 0, style).sprites(0.5, Blend::default(), &[]);
+    let batch = swarm(&particles(&[2.0]), 0.5, 0, style).sprites(0.5, Blend::default(), &[]);
     let mut by_numbers = picture();
     batch.apply_on_cpu(&mut by_numbers);
 
@@ -233,7 +217,7 @@ mod tests {
   #[test]
   fn with_an_emission_only_the_particles_alive_at_that_time_are_drawn() {
     use abra::options::prelude::Effect;
-    let both = [particle(2.0), particle(4.0)].concat();
+    let both = particles(&[2.0, 4.0]);
     let schedule = Schedule::new(5.0).with_burst(0.0, 1).with_burst(2.0, 1).with_lifetime(1.0, 1.0);
     let timed = swarm(&both, 0.0, 0, SwarmStyle { hardness: 1.0, ..SwarmStyle::default() }).with_schedule(schedule, &[0.0, 0.0]);
     let drawn = |time: f32| {
@@ -248,8 +232,8 @@ mod tests {
 
   #[test]
   fn a_swarm_born_from_another_keeps_its_own_style() {
-    let parent = swarm(&particle(1.0), 0.0, 0, SwarmStyle::default());
-    let child = swarm(&particle(2.0), 0.0, 1, SwarmStyle { hardness: 1.0, ..SwarmStyle::default() });
+    let parent = swarm(&particles(&[1.0]), 0.0, 0, SwarmStyle::default());
+    let child = swarm(&particles(&[2.0]), 0.0, 1, SwarmStyle { hardness: 1.0, ..SwarmStyle::default() });
     let both = parent.with_child(0.0, child, &[1]);
     assert_eq!(both.style(1).hardness, 1.0);
     assert_eq!(both.style(0).hardness, 0.0);

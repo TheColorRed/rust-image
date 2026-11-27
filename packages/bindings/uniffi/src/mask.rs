@@ -84,6 +84,12 @@ impl Mask {
     Self::from_core(library::Mask::from_image(image.core()))
   }
 
+  /// A mask from the alpha of each pixel of an image: opaque is `255` and transparent is `0`. The colors are ignored.
+  #[uniffi::constructor]
+  pub fn from_alpha(image: Arc<Image>) -> Self {
+    Self::from_core(library::Mask::from_alpha(&image.core()))
+  }
+
   /// A mask of soft ovals, for shading a face or any region with a place and a shape. Where ovals overlap the strongest one wins.
   #[uniffi::constructor]
   pub fn from_blobs(width: u32, height: u32, blobs: Vec<Blob>) -> Self {

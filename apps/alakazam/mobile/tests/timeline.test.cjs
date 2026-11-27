@@ -1,26 +1,10 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const { test } = require('node:test');
-const babel = require(
-  require.resolve('@babel/core', {
-    paths: [path.dirname(require.resolve('@react-native/babel-preset'))],
-  }),
-);
+const { loadTs } = require('./load-ts.cjs');
 
-const filename = path.join(__dirname, '..', 'src', 'lib', 'project', 'timeline.ts');
-const { code } = babel.transformSync(fs.readFileSync(filename, 'utf8'), {
-  filename,
-  babelrc: false,
-  configFile: false,
-  presets: ['module:@react-native/babel-preset'],
+const { baseIndexAt, canRedo, canUndo, emptyTimeline, moveCursor, pushEntry, recipeAt } = loadTs('lib/project/timeline.ts', {
+  '@/src/lib/utils/clamp': loadTs('lib/utils/clamp.ts', {}),
 });
-const loaded = { exports: {} };
-// In this context, not a new one: objects from another context fail strict deep equality on their prototype.
-vm.runInThisContext(`(function (module, exports, require) {${code}
-})`)(loaded, loaded.exports, require);
-const { baseIndexAt, canRedo, canUndo, emptyTimeline, moveCursor, pushEntry, recipeAt } = loaded.exports;
 
 const slider = (key, value, adjustments) => ({
   change: { type: 'slider', key, value },

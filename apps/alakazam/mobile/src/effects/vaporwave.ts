@@ -8,6 +8,7 @@ import { Channels, Image, type ImageLike } from '@abra/core/image';
 import { ColorStop, Gradient } from '@abra/core/gradient';
 import { type AbraImageLike } from '@alakazam/mobile';
 import { owning } from '@/src/lib/native/native-handles';
+import { clamp } from '@/src/lib/utils/clamp';
 
 /** The 80s neon colors from dark to light, each at its place from 0 to 1 along the gradient. */
 const NEON: [number, [number, number, number]][] = [
@@ -109,7 +110,7 @@ export const vaporwave = (
       const radius = short * SUN_RADIUS;
       const sunY = horizon - radius * SUN_SINK;
       const colors = ramp(y => {
-        const place = Math.min(1, Math.max(0, (y - (sunY - radius)) / (radius * 2)));
+        const place = clamp((y - (sunY - radius)) / (radius * 2), 0, 1);
         return SUN_TOP.map((top, c) => Math.round(top + (SUN_BOTTOM[c] - top) * place));
       });
       const disc = keep(Image.newFromColor(width, height, black));

@@ -1,4 +1,4 @@
-//! The stamping engine of `drawing` (`Sprites`, `Sprite`, `SpriteTrail`, `TrailPoint`, `Blend`) and the pieces of `abra-core` that make
+//! The stamping engine of `drawing` (`Sprites`, `Sprite`, `SpriteTrail`, `TrailPoint`, `SpriteBatch`, `TrailBatch`, `Blend`) and the pieces of `abra-core` that make
 //! things to stamp: the seeded `Random`, `CurveRange` and `value_noise`.
 //!
 //! A tuple of the library is an array here, and an array of the wrong length panics: a color is `[red, green, blue]`, a point is `[x, y]`.
@@ -17,18 +17,11 @@ use abra::abra_core;
 use abra::drawing::prelude as drawing;
 
 use crate::effect::effect_methods;
-use crate::{BlendMode, Curve, Image};
+use crate::{BlendMode, Curve, Image, Table};
 
 /// How a stamp is combined with what is under it: any blend mode, or `additive`, which adds its light.
 #[derive(Clone, Copy, Debug, uniffi::Object)]
 pub struct Blend(drawing::Blend);
-
-impl Blend {
-  /// The blend of the library, for other parts of the bindings that draw with one.
-  pub(crate) fn core(&self) -> drawing::Blend {
-    self.0
-  }
-}
 
 #[uniffi::export]
 impl Blend {
@@ -135,17 +128,72 @@ impl SpriteTrail {
   }
 }
 
+/// What a batch of sprites shares when it is added with [`Sprites::add_sprites`]: the blend, the texture, the frame grid, and the values a row of the
+/// table that has no field for them gets.
+#[derive(Clone, Debug, uniffi::Object)]
+pub struct SpriteBatch(drawing::SpriteBatch);
+
+#[uniffi::export]
+impl SpriteBatch {
+  /// A batch of soft dots, blended normally.
+  #[uniffi::constructor]
+  pub fn new() -> Self {
+    Self(drawing::SpriteBatch::new())
+  }
+
+  /// How the sprites are blended with what is under them.
+  pub fn with_blend(&self, blend: Arc<Blend>) -> Arc<SpriteBatch> {
+    Arc::new(SpriteBatch(self.0.clone().with_blend(blend.0)))
+  }
+
+  /// The picture the sprites are drawn as, instead of a soft dot.
+  pub fn with_texture(&self, texture: Arc<Image>) -> Arc<SpriteBatch> {
+    Arc::new(SpriteBatch(self.0.clone().with_texture(texture.core())))
+  }
+
+  /// How hard the edge of a dot is, from 0 (soft) to 1 (hard), for a sprite whose row has no `hardness` field.
+  pub fn with_hardness(&self, hardness: f32) -> Arc<SpriteBatch> {
+    Arc::new(SpriteBatch(self.0.clone().with_hardness(hardness)))
+  }
+
+  /// Treats the texture as a grid of frames, `columns` across and `rows` down. A row's `frame` field says which one it shows.
+  pub fn with_frames(&self, columns: u32, rows: u32) -> Arc<SpriteBatch> {
+    Arc::new(SpriteBatch(self.0.clone().with_frames(columns, rows)))
+  }
+
+  /// Whether each sprite takes its color from the image at the place it was born (its `born_x` and `born_y`) instead of from its own color.
+  pub fn with_picture_color(&self, picture_color: bool) -> Arc<SpriteBatch> {
+    Arc::new(SpriteBatch(self.0.clone().with_picture_color(picture_color)))
+  }
+}
+
+/// What a batch of trails shares when it is added with [`Sprites::add_trails`]: the blend and how hard the edge is.
+#[derive(Clone, Debug, uniffi::Object)]
+pub struct TrailBatch(drawing::TrailBatch);
+
+#[uniffi::export]
+impl TrailBatch {
+  /// A batch of trails with a soft edge, blended normally.
+  #[uniffi::constructor]
+  pub fn new() -> Self {
+    Self(drawing::TrailBatch::new())
+  }
+
+  /// How the trails are blended with what is under them.
+  pub fn with_blend(&self, blend: Arc<Blend>) -> Arc<TrailBatch> {
+    Arc::new(TrailBatch(self.0.clone().with_blend(blend.0)))
+  }
+
+  /// From 0 (a soft fade) to 1 (a hard edge).
+  pub fn with_hardness(&self, hardness: f32) -> Arc<TrailBatch> {
+    Arc::new(TrailBatch(self.0.clone().with_hardness(hardness)))
+  }
+}
+
 /// Sprites and trails drawn over one image, trails first, then the sprites in the order they were added. Made by [`sprites`]. It is an
 /// effect, so it has `apply`, `apply_deferred` and the rest.
 #[derive(Clone, Debug, uniffi::Object)]
 pub struct Sprites(drawing::Sprites);
-
-impl Sprites {
-  /// Sprites of the library, for other parts of the bindings that make them.
-  pub(crate) fn from_core(sprites: drawing::Sprites) -> Arc<Sprites> {
-    Arc::new(Sprites(sprites))
-  }
-}
 
 /// Sprites and trails to draw, of none yet.
 #[uniffi::export]
@@ -159,19 +207,19 @@ impl Sprites {
     Arc::new(Sprites(self.0.clone().with_sprites(sprites.iter().map(|sprite| sprite.0.clone()).collect())))
   }
 
-  /// Adds many sprites that share a blend and a texture in one call, 16 numbers for each: `x`, `y`, `size`, `opacity`, `red`, `green`, `blue`
-  /// (0 to 255), `hardness`, `rotation`, then `1` and the point `x`, `y` when its color is read from the image there (`0`, `0`, `0` when not), then
-  /// `stretch` (how much longer than wide, 0 for not at all), and the `columns`, `rows` and `frame` of a texture that is a grid of frames (`1`, `1`, `0`
-  /// when it is not).
-  /// A list that is not a whole number of sprites panics.
-  pub fn add_sprite_values(&self, values: Vec<f32>, blend: Arc<Blend>, texture: Option<Arc<Image>>) -> Arc<Sprites> {
-    Arc::new(Sprites(self.0.clone().add_sprite_values(&values, blend.0, texture.map(|texture| texture.core()))))
+  /// Adds many sprites from a `Table`, a row for each, in one call. The table is read by field name: `x`, `y` and `size` (which every table has),
+  /// and `opacity`, `red`, `green`, `blue`, `rotation`, `stretch`, `frame`, `hardness`, `born_x` and `born_y` when it has them. What the sprites
+  /// share (the blend, the texture, the frame grid and what a row without a field gets) is the `SpriteBatch`. A table without `x`, `y` or `size`
+  /// panics.
+  pub fn add_sprites(&self, table: Arc<Table>, batch: Arc<SpriteBatch>) -> Arc<Sprites> {
+    Arc::new(Sprites(self.0.clone().add_sprites(&table.core(), batch.0.clone())))
   }
 
-  /// Adds many trails that share a hardness and a blend in one call: `lengths` says how many points each trail has, and `values` has 7 numbers for
-  /// each point: `x`, `y`, `width`, `opacity`, `red`, `green`, `blue` (0 to 255). Lengths that do not agree with the values panic.
-  pub fn add_trail_values(&self, values: Vec<f32>, lengths: Vec<u32>, hardness: f32, blend: Arc<Blend>) -> Arc<Sprites> {
-    Arc::new(Sprites(self.0.clone().add_trail_values(&values, &lengths, hardness, blend.0)))
+  /// Adds many trails from a `Table` of their points, in one call. The fields are `x`, `y`, `size` (half the width of the trail there) and
+  /// `trail` (a change of it starts the next trail), and `opacity`, `red`, `green` and `blue` when the table has them. A table without `x`, `y`,
+  /// `size` or `trail` panics.
+  pub fn add_trails(&self, table: Arc<Table>, batch: Arc<TrailBatch>) -> Arc<Sprites> {
+    Arc::new(Sprites(self.0.clone().add_trails(&table.core(), batch.0.clone())))
   }
 
   pub fn with_trails(&self, trails: Vec<Arc<SpriteTrail>>) -> Arc<Sprites> {
@@ -242,11 +290,30 @@ impl Random {
     vec![point.0, point.1]
   }
 
-  /// `count` points `[x, y]` on the parts of an image at least this light (0 to 1), so things come from its bright places. If no pixel is
-  /// that light the points are anywhere on the image.
-  pub fn points_in_light(&self, image: Arc<Image>, min_luma: f32, count: u32) -> Vec<Vec<f32>> {
-    let points = self.0.lock().unwrap().points_in_light(&image.core(), min_luma, count as usize);
-    points.into_iter().map(|point| vec![point.0, point.1]).collect()
+  /// `count` points evenly spread over a circle, as a `Table` with the fields `x` and `y`, in one call: the points `point_in_circle` would give.
+  pub fn points_in_circle(&self, center: Vec<f32>, radius: f32, count: u32) -> Arc<Table> {
+    Table::from_core(self.0.lock().unwrap().points_in_circle(point_of(&center), radius, count as usize))
+  }
+
+  /// `count` points evenly spread over the ring between two radii, as a `Table` with the fields `x` and `y`.
+  pub fn points_in_ring(&self, center: Vec<f32>, inner_radius: f32, outer_radius: f32, count: u32) -> Arc<Table> {
+    Table::from_core(self.0.lock().unwrap().points_in_ring(point_of(&center), inner_radius, outer_radius, count as usize))
+  }
+
+  /// `count` points evenly spread over a rectangle, as a `Table` with the fields `x` and `y`.
+  pub fn points_in_rect(&self, left: f32, top: f32, width: f32, height: f32, count: u32) -> Arc<Table> {
+    Table::from_core(self.0.lock().unwrap().points_in_rect(left, top, width, height, count as usize))
+  }
+
+  /// `count` points evenly spread along a line from `[x, y]` to `[x, y]`, as a `Table` with the fields `x` and `y`.
+  pub fn points_on_line(&self, from: Vec<f32>, to: Vec<f32>, count: u32) -> Arc<Table> {
+    Table::from_core(self.0.lock().unwrap().points_on_line(point_of(&from), point_of(&to), count as usize))
+  }
+
+  /// `count` points on the parts of an image at least this light (0 to 1), as a `Table` with the fields `x` and `y`, so things come from its bright
+  /// places. If no pixel is that light the points are anywhere on the image.
+  pub fn points_in_light(&self, image: Arc<Image>, min_luma: f32, count: u32) -> Arc<Table> {
+    Table::from_core(self.0.lock().unwrap().points_in_light(&image.core(), min_luma, count as usize))
   }
 }
 

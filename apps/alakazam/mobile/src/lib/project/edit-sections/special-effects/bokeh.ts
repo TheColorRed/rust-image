@@ -15,6 +15,7 @@ export const bokehControl: MixedControl = {
   kind: 'mixed',
   key: 'action-bokeh',
   label: 'Bokeh',
+  examples: ['bokeh', 'add blurry light circles', 'sparkly lights in the background', 'out of focus city lights'],
   thumb: photo => bokeh(photo, 0, [orbKind([0.1, 3, 7, 0, 1, 0]), orbKind([0.9, 3, 7, 0, 1, 0])]),
   // The values of each slider, in order: the layout, then each orb's color, fewest and most orbs, rotation, strength, and
   // the shape its picker saved, as a place in `BOKEH_SHAPES` (the circle until one is chosen).

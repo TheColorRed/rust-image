@@ -1,5 +1,5 @@
 import type { Rgb } from '@/src/lib/color/color-math';
-import { BehaviorSubject } from 'rxjs';
+import { pickerChannel, type PickRequest } from '@/src/state/picker-channel';
 
 /** A named color offered in the picker, so the common colors are one tap and not a drag. */
 export type ColorSwatch = { label: string; rgb: Rgb };
@@ -20,28 +20,14 @@ export type PickColorOptions = {
   onChange?: (result: ColorPickerResult) => void;
 };
 
-/** An open request for the picker, which the host (`ColorPickerHost`) shows and answers. `id` is new for each request, so the host shows a new picker for it. */
-export type ColorPickerRequest = { id: number; options: PickColorOptions; resolve: (result: ColorPickerResult | null) => void };
+/** An open request for the color picker (see `pickerChannel`). */
+export type ColorPickerRequest = PickRequest<PickColorOptions, ColorPickerResult>;
 
-let nextRequestId = 0;
-
-/** The request the picker is open for, or nothing when it is closed. */
-export const colorPickerRequest = new BehaviorSubject<ColorPickerRequest | null>(null);
-export const colorPickerRequest$ = colorPickerRequest.asObservable();
+/** The color picker, which `PickerHost` shows (in `App`) for whatever asks with `pickColor`. */
+export const colorPicker = pickerChannel<PickColorOptions, ColorPickerResult>();
 
 /**
  * Opens the color picker and answers with the color the person picked when they press OK, or `null` when they cancel. It is for any part of the
  * app, plugin or not. Asking while the picker is open cancels the one before.
  */
-export const pickColor = (options: PickColorOptions = {}): Promise<ColorPickerResult | null> =>
-  new Promise(resolve => {
-    colorPickerRequest.value?.resolve(null);
-    colorPickerRequest.next({ id: nextRequestId++, options, resolve });
-  });
-
-/** Closes the picker and answers the request: the color picked, or `null` for cancel. */
-export const finishColorPick = (result: ColorPickerResult | null) => {
-  const request = colorPickerRequest.value;
-  colorPickerRequest.next(null);
-  request?.resolve(result);
-};
+export const pickColor = (options: PickColorOptions = {}) => colorPicker.pick(options);

@@ -3,7 +3,8 @@
 //! draw one system over and over (a live preview) does not work out the particles again for each frame.
 
 use super::*;
-use abra::animation::prelude::LIFETIME_STEPS;
+use abra::abra_core::Table;
+use abra::animation::prelude::{LIFETIME_STEPS, MEMBER_FIELDS};
 
 /// What a particle is that does not change as the system goes through its life.
 struct Plan {
@@ -35,7 +36,7 @@ impl ParticleSystem {
   fn plan(&self, p_surface: &Surface, p_rng: &mut Random, p_origin: Option<(f32, f32)>) -> Vec<Plan> {
     let count = self.particle_count(p_origin);
     let mut light = match (&self.emitter, p_origin, p_surface.source) {
-      (Emitter::Luminance(min), None, Some(source)) => p_rng.points_in_light(source, *min, count).into_iter(),
+      (Emitter::Luminance(min), None, Some(source)) => p_rng.points_in_light(source, *min, count).rows().map(|row| (row[0], row[1])).collect::<Vec<_>>().into_iter(),
       _ => Vec::new().into_iter(),
     };
     let motion = self.motion();
@@ -73,10 +74,11 @@ impl ParticleSystem {
     // The renderer reads a picture's color at the birth point, so it cannot also be turned in hue or put in a trail.
     let picture_color = from_picture && self.hue_variation.is_zero() && self.trail <= 0.0;
     let style = SwarmStyle { hardness: self.hardness, trail_hardness: self.trail_hardness, picture_color, frames: self.frames };
+    // A system has a start color for every particle or for none, so the table has the four fields of one or leaves them out.
+    let with_color = self.start_color.is_some();
     let values: Vec<f32> = p_plans
       .iter()
       .flat_map(|plan| {
-        let start = plan.start.map_or([0.0; 5], |color| [1.0, color[0] as f32, color[1] as f32, color[2] as f32, color[3] as f32]);
         let numbers = [
           plan.born.0,
           plan.born.1,
@@ -96,12 +98,14 @@ impl ParticleSystem {
           plan.picks.hue,
           plan.picks.rotation,
         ];
-        numbers.into_iter().chain(start)
+        let start = plan.start.filter(|_| with_color).map_or([0.0; 4], |color| color.map(|channel| channel as f32));
+        numbers.into_iter().chain(start.into_iter().take(if with_color { 4 } else { 0 }))
       })
       .collect();
+    let members = Table::new(&MEMBER_FIELDS[..if with_color { MEMBER_FIELDS.len() } else { MEMBER_FIELDS.len() - 4 }], values);
     let mut swarm = Swarm::new(
       self.motion(),
-      &values,
+      &members,
       self.looping,
       self.trail,
       self.trail_fade,

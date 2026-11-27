@@ -2,6 +2,7 @@ import { useTheme } from '@/src/lib/ui/theme';
 import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import BootSplash from 'react-native-bootsplash';
+import { error as logError } from '@/src/lib/log';
 
 /** What replaces a screen that threw while rendering: the error, and a button that renders the screen again from scratch. */
 function ErrorFallback({ error, componentStack, onRetry }: { error: Error; componentStack: string; onRetry: () => void }) {
@@ -36,7 +37,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('A screen crashed while rendering:', error, info.componentStack);
+    logError('app', 'A screen crashed while rendering:', error, info.componentStack);
     this.setState({ componentStack: info.componentStack ?? '' });
   }
 

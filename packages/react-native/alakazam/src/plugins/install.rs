@@ -440,6 +440,49 @@ pub fn plugin_asset_path(plugin_id: String, relative: String) -> Result<String, 
   Ok(file.to_string_lossy().into_owned())
 }
 
+/// The files inside a folder of the plugin, and inside the folders in it, as paths relative to the plugin's folder in name order, each of which
+/// `plugin_asset_path` accepts. The plugin chooses the folder's name and how its files are laid out, and a path to one file lists that file. It is how a plugin lets a person choose among the files it ships without naming them in its code.
+/// A folder that is not there has none. A path that leaves the plugin's own folder is refused, like in `plugin_asset_path`.
+#[uniffi::export]
+pub fn plugin_asset_list(plugin_id: String, folder: String) -> Result<Vec<String>, AbraError> {
+  if plugin_id.contains(['/', '\\']) || plugin_id.contains("..") {
+    return Err(AbraError::Io { message: format!("`{plugin_id}` is not a plugin id") });
+  }
+  let root = fs::canonicalize(plugins_dir().join(&plugin_id))
+    .map_err(|e| AbraError::Io { message: format!("The plugin {plugin_id} is not installed: {e}") })?;
+  let inside = match fs::canonicalize(root.join(&folder)) {
+    Ok(inside) => inside,
+    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+    Err(e) => return Err(AbraError::Io { message: format!("Cannot open {folder} of the plugin {plugin_id}: {e}") }),
+  };
+  if !inside.starts_with(&root) {
+    return Err(AbraError::Io { message: format!("{folder} is not inside the plugin {plugin_id}") });
+  }
+  // A path to one file is a list of that file, so a plugin can name files and folders alike, however it laid them out.
+  if inside.is_file() {
+    return Ok(vec![folder.trim_matches(['/', '\\']).replace('\\', "/")]);
+  }
+  // Folders inside it are searched too, so a plugin can sort its files into folders (`sprites/smoke/puff.png`). A link that leads out of the plugin is skipped.
+  let mut found = Vec::new();
+  let mut pending = vec![inside];
+  while let Some(dir) = pending.pop() {
+    let entries =
+      fs::read_dir(&dir).map_err(|e| AbraError::Io { message: format!("Cannot list {folder} of the plugin {plugin_id}: {e}") })?;
+    for path in entries.filter_map(Result::ok).filter_map(|entry| fs::canonicalize(entry.path()).ok()) {
+      if !path.starts_with(&root) {
+        continue;
+      }
+      if path.is_dir() {
+        pending.push(path);
+      } else if let Ok(relative) = path.strip_prefix(&root) {
+        found.push(relative.components().map(|part| part.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/"));
+      }
+    }
+  }
+  found.sort();
+  Ok(found)
+}
+
 /// Whether this is a plugin id: an author and a name, each lowercase words joined by `-`, with a `.` between them (`alakazam.collage`).
 pub(super) fn is_plugin_id(p_id: &str) -> bool {
   let valid_name = |name: &str| {
@@ -593,6 +636,26 @@ contributes:
 
     delete_plugin("test.install-test-good".into()).unwrap();
     assert!(PluginRegistry::scan(plugins_dir()).plugin("test.install-test-good").is_none());
+  }
+
+  #[test]
+  fn a_plugin_lists_the_files_of_its_own_folder_and_nothing_outside_it() {
+    let id = "test.asset-list";
+    let folder = plugins_dir().join(id);
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(folder.join("sprites/nested")).unwrap();
+    fs::write(folder.join("sprites/b.png"), [1]).unwrap();
+    fs::write(folder.join("sprites/a.png"), [2]).unwrap();
+    fs::write(folder.join("sprites/nested/c.png"), [3]).unwrap();
+    assert_eq!(plugin_asset_list(id.into(), "sprites".into()).unwrap(), ["sprites/a.png", "sprites/b.png", "sprites/nested/c.png"]);
+    assert_eq!(plugin_asset_list(id.into(), "sprites/".into()).unwrap().len(), 3);
+    assert_eq!(plugin_asset_list(id.into(), "sprites/nested".into()).unwrap(), ["sprites/nested/c.png"]);
+    assert!(plugin_asset_path(id.into(), "sprites/a.png".into()).is_ok());
+    assert_eq!(plugin_asset_list(id.into(), "sprites/a.png".into()).unwrap(), ["sprites/a.png"]);
+    assert!(plugin_asset_list(id.into(), "missing".into()).unwrap().is_empty());
+    assert!(plugin_asset_list(id.into(), "..".into()).is_err());
+    assert!(plugin_asset_list("../x".into(), "sprites".into()).is_err());
+    let _ = fs::remove_dir_all(&folder);
   }
 
   #[test]

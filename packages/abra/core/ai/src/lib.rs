@@ -11,6 +11,8 @@
 //! - `Manifest`, `InputSpec` and `Decoder`: what an `AiModel` is made of (`manifest`, `input` and `decode`).
 //! - A model with more than one input, bytes instead of numbers, or a picture for an answer lists its `inputs` in the manifest and
 //!   needs no Rust at all (the `graph` module); the object removal models (MI-GAN, LaMa) are two such manifests.
+//! - A model that reads text (`decoder: embedding`) is run with `AiModel::run_text` and gives an `Embedding`, what the text means as
+//!   numbers; `Embedding::similarity` says how alike two are. Its tokenizer is the model's own `tokenizer.json` (the `text` module).
 //! - `ImageAi` and `ImageAiWithControl`: what the models that take a picture share, `load` and `process`.
 //! - `ReportsProgress`: `model.on(|progress| ..).process(&image)` tells how far along a run is, from `0.0` to `1.0`.
 //! - `ImageModel`: Unified model that loads any ONNX model with a YAML manifest.
@@ -70,6 +72,7 @@ mod graph;
 pub mod input;
 pub mod manifest;
 pub mod tensor;
+mod text;
 pub mod tiled;
 
 pub mod onnx;
@@ -84,6 +87,7 @@ pub use decode::{AiOutput, Bounds, Decoder, DepthMap, Instance, LabelMap, Landma
 pub use error::AiError;
 pub use input::{Fit, InputSpec, Layout, Placement};
 pub use manifest::{Entry, Manifest};
+pub use text::Embedding;
 
 pub use image_ai::{ImageAi, ImageAiWithControl, Placeable};
 pub use image_model::{ControlParameter, ControlParams, ControlSpec, ImageModel, ModelSpec, discover_models};

@@ -1,10 +1,23 @@
-import { Impulse, PoseNoise, Schedule, SpeedResponse, type ScheduleLike, type SpeedResponseLike } from '@abra/core/animation';
+import {
+  Ensemble,
+  Impulse,
+  Motion,
+  Movers,
+  PoseNoise,
+  Schedule,
+  SpeedResponse,
+  type EnsembleLike,
+  type MotionLike,
+  type ScheduleLike,
+  type SpeedResponseLike,
+} from '@abra/core/animation';
 import { BlendMode, blendModeFromName } from '@abra/core/blend';
-import { Color } from '@abra/core/color';
+import { Color, ColorSpace, HueDirection } from '@abra/core/color';
 import { Curve } from '@abra/core/geometry';
+import type { ImageLike } from '@abra/core/image';
 import { ColorStop, Gradient } from '@abra/core/gradient';
-import { Emitter, ParticleSystem, type ParticleSystemLike } from '@abra/core/particles';
-import { Blend, CurveRange, type BlendLike, type CurveRangeLike } from '@abra/core/sprites';
+import { Blend, CurveRange, Random, type BlendLike, type CurveRangeLike } from '@abra/core/sprites';
+import { Table } from '@abra/core/table';
 import { release } from '@alakazam/sdk';
 
 /**
@@ -111,9 +124,12 @@ const FADES: Record<string, () => GradientDef> = {
   Darken: () => ({ ...plainGradient(), colors: [{ at: 0, color: [255, 255, 255] }, { at: 1, color: [90, 90, 90] }] }),
 };
 
-/** The modules that can be switched off. Emission is switched by `emission.enabled`, and the rest of a system (its size, color and speed to start with, and how it is drawn) is always on. */
+/**
+ * The modules that can be switched off. A system always needs somewhere to come from and an amount, so its shape and its emission are not modules
+ * and are always on (`emission.enabled` only says whether the particles come all at once or over time), and so is the rest of a system (its size,
+ * color and speed to start with, and how it is drawn).
+ */
 export const MODULE_NAMES = [
-  'shape',
   'velocity',
   'limitVelocity',
   'force',
@@ -130,7 +146,35 @@ export const MODULE_NAMES = [
 ] as const;
 export type ModuleName = (typeof MODULE_NAMES)[number];
 
+/**
+ * A picture drawn for each particle instead of a dot. It is one the plugin ships (`shipped`, `file` is its path in the plugin's folder, as
+ * `app.assets.list` gives it) or one the person added (`file` is its name among the plugin's saves, `app.saves`), so a system that is saved finds it again. A sheet of animation is `columns` x `rows` frames, played `cycles` times over a particle's life.
+ */
+export type SpriteDef = {
+  file: string;
+  shipped: boolean;
+  columns: number;
+  rows: number;
+  cycles: number;
+  /**
+   * Whether the picture is a picture of light on a dark ground (smoke, a glow), which is made into a white texture whose opacity is how bright it is, so
+   * that what is dark is clear and not a dark box around every particle. On unless the person switches it off, and for a save made before it existed.
+   */
+  clear: boolean;
+  /** How dark the ground is allowed to be and still be clear, 0 to 255: it gets rid of the grey that the dark parts of a photo have. */
+  cut: number;
+  /** How solid the light is, 0 to 100: the more, the dimmer a part of the picture can be and still be solid, so the thicker the smoke. */
+  thickness: number;
+  /** How far in from the edge of the picture it fades out, as a percent of the way to the middle, so that a particle has no border. 0 is none. */
+  softEdges: number;
+};
+
+/** What a sprite is made with when a person has not changed it: the values that suit a photo of smoke. */
+export const SPRITE_LOOK = { clear: true, cut: 25, thickness: 28, softEdges: 30 };
+
 export type SystemDef = {
+  /** The picture drawn as each particle, or null for a soft dot. */
+  sprite: SpriteDef | null;
   emitter: EmitterDef;
   count: number;
   /** The radius, as a percent of the picture's shorter side. */
@@ -221,6 +265,7 @@ const flat = (min: number, max = min, over: Over = 'Constant'): RangeDef => ({ m
 
 /** A blank system: a soft, slow cloud of white dots over the whole picture. */
 export const blankSystem = (): SystemDef => ({
+  sprite: null,
   emitter: { type: 'image' },
   count: 120,
   size: flat(0.4, 1.2),
@@ -442,7 +487,19 @@ export const cleanSystem = (value: unknown, depth = 0): SystemDef => {
   }
   // The opacity has no curve of its own: it is the gradient's strength.
   opacity.curve = curveOf('Constant');
+  const sprite = isObject(given.sprite) && typeof given.sprite.file === 'string' && given.sprite.file ? given.sprite : null;
   return {
+    sprite: sprite && {
+      file: sprite.file as string,
+      shipped: sprite.shipped === true,
+      columns: Math.round(finite(sprite.columns, 1, 1, 32)),
+      rows: Math.round(finite(sprite.rows, 1, 1, 32)),
+      cycles: finite(sprite.cycles, 1, 0, 50),
+      clear: typeof sprite.clear === 'boolean' ? sprite.clear : SPRITE_LOOK.clear,
+      cut: finite(sprite.cut, SPRITE_LOOK.cut, 0, 255),
+      thickness: finite(sprite.thickness, SPRITE_LOOK.thickness, 0, 100),
+      softEdges: finite(sprite.softEdges, SPRITE_LOOK.softEdges, 0, 100),
+    },
     emitter: cleanEmitter(given.emitter),
     count: Math.round(finite(given.count, base.count, 0, 5000)),
     size: cleanRange(given.size, base.size),
@@ -542,7 +599,6 @@ export const withoutPicture = (system: SystemDef): SystemDef => ({
 
 /** What switching a module off puts back to a blank system's values, which is how its values are left out. */
 const RESET: Record<ModuleName, (system: SystemDef, blank: SystemDef) => void> = {
-  shape: (system, blank) => void (system.emitter = blank.emitter),
   velocity: (system, blank) => void Object.assign(system, { orbit: blank.orbit, push: blank.push }),
   limitVelocity: (system, blank) => void (system.drag = blank.drag),
   force: (system, blank) => void Object.assign(system, { windX: blank.windX, windY: blank.windY }),
@@ -579,14 +635,26 @@ export const withModules = (system: SystemDef): SystemDef => {
   return used;
 };
 
-/**
- * The system of the library that a definition makes, how it is blended with the picture, and how many seconds its life lasts when it makes particles over
- * time (0 when it does not). The caller lets go of the natives with `dispose`.
- */
-export type MadeSystem = { system: ParticleSystemLike; blend: BlendLike; duration: number; dispose: () => void };
+/** How a group of particles (a system, or a system born from another) is drawn, besides where they are. Its number is the `tag` of the runs of a frame. */
+export type DrawnGroup = {
+  /** How hard the edge of a dot is, 0 (soft) to 1 (hard). A texture does not use it. */
+  hardness: number;
+  /** How hard the edge of a streak is, 0 (a soft fade) to 1 (a hard edge). */
+  trailHardness: number;
+  /** The columns and rows of a texture that is a sheet of frames. */
+  frames: [number, number];
+  /** Whether a particle takes its color from the picture where it was born, which the group has when nothing else gives it one. */
+  pictureColor: boolean;
+  /** The picture the group is drawn as, which the caller keeps, or nothing for a soft dot. */
+  texture: ImageLike | undefined;
+};
 
-/** How many pieces the speed range is cut into in the table of colors by speed (the table has one more color than this). */
-const SPEED_COLOR_STEPS = 256;
+/**
+ * What a definition makes: the library's `Ensemble` (where every particle starts, what it picked, and how it looks over its life, worked out in one call
+ * for a moment), how each group of it is drawn, how it is blended with the picture, and how many seconds its life lasts when it makes particles over time
+ * (0 when it does not). The caller lets go of the natives with `dispose`.
+ */
+export type MadeSystem = { ensemble: EnsembleLike; groups: DrawnGroup[]; blend: BlendLike; duration: number; dispose: () => void };
 
 /** How particles are blended with what is under them: the name of any blend mode of the library, or `Additive`, which adds light. A name that is not a mode is `Normal`. */
 const blendOf = (name: string): BlendLike => (name === 'Additive' ? Blend.additive() : Blend.mode(blendModeFromName(name) ?? BlendMode.Normal));
@@ -617,12 +685,53 @@ const lifetimeStops = (gradient: GradientDef) =>
 
 const SCALES = (range: RangeDef, scale: number): RangeDef => ({ ...range, min: range.min * scale, max: range.max * scale });
 
+/** How many pieces a life is cut into in the table of colors over a life (the library's `LIFETIME_STEPS`: the table has one more color than this). */
+const LIFETIME_STEPS = 256;
+
+/** The times along a life, from the start (0) to the end (1), that the table of colors over a life is made at. */
+const LIFETIME_TIMES = Array.from({ length: LIFETIME_STEPS + 1 }, (_, step) => step / LIFETIME_STEPS);
+
+/** The fields of the table of members the library's `Ensemble` is made from, the four of a start color last. */
+const MEMBER_FIELDS = [
+  'born_x',
+  'born_y',
+  'center_x',
+  'center_y',
+  'speed_x',
+  'speed_y',
+  'velocity_x_pick',
+  'velocity_y_pick',
+  'orbital_pick',
+  'radial_pick',
+  'noise_pick',
+  'phase',
+  'spread',
+  'size_pick',
+  'opacity_pick',
+  'hue_pick',
+  'rotation_pick',
+];
+const COLOR_FIELDS = ['red', 'green', 'blue', 'alpha'];
+
+/** What a particle picks at random, in the order the numbers are drawn: each is one column of the random numbers. */
+const PICKS = ['size', 'opacity', 'velocityX', 'velocityY', 'hue', 'orbital', 'radial', 'noise', 'rotation', 'startX', 'startY', 'launchAt', 'launchSpeed', 'phase', 'lifetime', 'color'] as const;
+
 /**
- * The system of the library for a picture `width` x `height` pixels, at the given variation (seed) and how far along its life it is (0 to 1). The library
- * works out where every particle is born and what it picks; this only says what the definition asks for, in pixels. The caller lets go of what it made
- * with `dispose` once the system has been drawn.
+ * The system of the library for a picture `width` x `height` pixels, at the given variation (seed). Where every particle is born and what it picks at random
+ * come from the library's `Random` a column at a time, in a few calls, and go to the library's `Ensemble` as a table, so no particle is handled one by one
+ * here. `photo` is the picture the particles are for: its pixels are where a system that comes from its bright parts is born, and what a particle that
+ * takes its color from the picture takes it from. The caller lets go of what it made with `dispose` once it has been drawn.
  */
-export const toSystem = (def: SystemDef, width: number, height: number, seed: number, progress: number, loop = false): MadeSystem => {
+export const toSystem = (
+  def: SystemDef,
+  width: number,
+  height: number,
+  seed: number,
+  loop: boolean,
+  photo: ImageLike,
+  /** The picture of a sprite, which the caller keeps (the system only borrows it), or nothing when it cannot be read: the particles are then dots. */
+  spriteImage: (sprite: SpriteDef) => ImageLike | undefined = () => undefined,
+): MadeSystem => {
   // Whatever made the system (a file, a slider, a bug), the particles are made from one that is good, so a bad number cannot make the picture blank.
   def = cleanSystem(def);
   const natives: object[] = [];
@@ -631,6 +740,11 @@ export const toSystem = (def: SystemDef, width: number, height: number, seed: nu
     return native;
   };
   const shorter = Math.min(width, height);
+  const seeded = BigInt(Math.round(finite(seed, 1)));
+  /** The random numbers of every system, which are drawn one system after another from the one stream. */
+  const random = keep(new Random(seeded));
+  const groups: DrawnGroup[] = [];
+  const filled = (count: number, value: number) => new Array<number>(count).fill(value);
 
   /** A value that follows a curve over a life is a pair of curves; a flat one is just its two numbers. */
   const rangeOf = (range: RangeDef): CurveRangeLike => {
@@ -639,66 +753,181 @@ export const toSystem = (def: SystemDef, width: number, height: number, seed: nu
     return keep(new CurveRange(curve(range.min), curve(range.max)));
   };
 
-  const place = (emitter: EmitterDef) => {
+  const gradientOf = (stops: ReturnType<typeof gradientStops>) =>
+    keep(new Gradient(stops.map(stop => keep(new ColorStop(keep(Color.fromRgba(stop.rgb[0], stop.rgb[1], stop.rgb[2], stop.alpha)), stop.at)))));
+
+  /** The places `count` particles are born in the emitter, as a table with the fields `x` and `y`. */
+  const born = (emitter: EmitterDef, count: number) => {
     switch (emitter.type) {
       case 'circle':
-        return Emitter.Circle.new({ center: [emitter.x * width, emitter.y * height], radius: emitter.radius * shorter });
+        return random.pointsInCircle([emitter.x * width, emitter.y * height], emitter.radius * shorter, count);
       case 'ring':
-        return Emitter.Ring.new({ center: [emitter.x * width, emitter.y * height], radius: emitter.radius * shorter, innerRadius: emitter.inner * shorter });
+        return random.pointsInRing([emitter.x * width, emitter.y * height], emitter.inner * shorter, emitter.radius * shorter, count);
       case 'rect':
-        return Emitter.Rect.new({ left: emitter.x * width, top: emitter.y * height, width: emitter.width * width, height: emitter.height * height });
+        return random.pointsInRect(emitter.x * width, emitter.y * height, Math.max(emitter.width * width, 1.2e-7), emitter.height * height, count);
       case 'line':
-        return Emitter.Line.new({ from: [emitter.x1 * width, emitter.y1 * height], to: [emitter.x2 * width, emitter.y2 * height] });
+        return random.pointsOnLine([emitter.x1 * width, emitter.y1 * height], [emitter.x2 * width, emitter.y2 * height], count);
       case 'luminance':
-        return Emitter.Luminance.new({ min: emitter.min });
+        return random.pointsInLight(photo, emitter.min, count);
       default:
-        return Emitter.Image.new();
+        return random.pointsInRect(0, 0, width, height, count);
     }
   };
 
-  const make = (given: SystemDef, root: boolean): ParticleSystemLike => {
-    const system = withModules(given);
-    const gradientOf = (stops: ReturnType<typeof gradientStops>) =>
-      keep(new Gradient(stops.map(stop => keep(new ColorStop(keep(Color.fromRgba(stop.rgb[0], stop.rgb[1], stop.rgb[2], stop.alpha)), stop.at)))));
-    const lifetime = lifetimeStops(system.lifetimeColor);
+  /** The middle of the emitter, which a particle that turns or is pushed away from a point does so around, in pixels. */
+  const middle = (emitter: EmitterDef): [number, number] => {
+    switch (emitter.type) {
+      case 'circle':
+      case 'ring':
+        return [emitter.x * width, emitter.y * height];
+      case 'rect':
+        return [(emitter.x + emitter.width / 2) * width, (emitter.y + emitter.height / 2) * height];
+      case 'line':
+        return [((emitter.x1 + emitter.x2) / 2) * width, ((emitter.y1 + emitter.y2) / 2) * height];
+      default:
+        return [width / 2, height / 2];
+    }
+  };
 
-    // Each setting is a step of the library's system, which keeps the one before it until `dispose`.
-    let made: ParticleSystemLike = keep(new ParticleSystem());
-    const set = (change: (made: ParticleSystemLike) => ParticleSystemLike) => void (made = keep(change(made)));
-    set(made => made.withEmitter(root ? place(system.emitter) : Emitter.Image.new()));
-    set(made => made.withSeed(BigInt(Math.round(finite(seed, 1)))));
-    set(made => made.withCount(Math.max(0, Math.round(system.count))));
-    set(made => made.withSize(rangeOf(SCALES(system.size, shorter / 100))));
-    set(made => made.withHardness(system.hardness));
-    set(made => made.withOpacity(rangeOf(system.opacity)));
-    set(made => made.withRotation(rangeOf(system.rotation)));
-    if (system.startColor) set(made => made.withStartColor(gradientOf(gradientStops(system.startColor!))));
-    if (lifetime) set(made => made.withColorOverLifetime(gradientOf(lifetime)));
-    set(made => made.withStartSpeed(rangeOf(SCALES(system.speedX, shorter)), rangeOf(SCALES(system.speedY, shorter))));
+  /**
+   * The ensemble of a system and of the systems born from it. `parents` is the places the particles of the system they are born from are at when they are
+   * born, and how many there are: each makes `count` of this one.
+   */
+  const make = (given: SystemDef, root: boolean, parents: { count: number; positions: number[] } | null): EnsembleLike => {
+    const system = withModules(given);
+    const lifetime = lifetimeStops(system.lifetimeColor);
+    const texture = system.sprite ? spriteImage(system.sprite) : undefined;
+    const sheet: [number, number] = texture && system.sprite ? [system.sprite.columns, system.sprite.rows] : [1, 1];
+    // The renderer reads a picture's color at the birth point, so a particle that does it cannot also be turned in hue or put in a trail.
+    groups.push({
+      hardness: system.hardness,
+      trailHardness: system.trail.hardness,
+      frames: sheet,
+      pictureColor: !system.startColor && !lifetime && !texture && system.trail.length <= 0,
+      texture,
+    });
+    const group = groups.length - 1;
+
+    // The moments particles are born over time, for the system itself when it makes them so.
+    let schedule: ScheduleLike | null = null;
+    if (root && system.emission.enabled) {
+      const { duration, looping, rate, burst, lifetime: lives } = system.emission;
+      let made: ScheduleLike = keep(new Schedule(Math.max(duration, 0.01)));
+      const step = (change: (schedule: ScheduleLike) => ScheduleLike) => void (made = keep(change(made)));
+      step(schedule => schedule.withLooping(looping));
+      step(schedule => schedule.withRate(rate));
+      if (burst > 0) step(schedule => schedule.withBurst(0, burst));
+      step(schedule => schedule.withLifetime(Math.min(lives.min, lives.max), Math.max(lives.min, lives.max)));
+      schedule = made;
+    }
+    const each = Math.max(0, Math.round(system.count));
+    const count = parents ? parents.count * each : schedule ? schedule.count() : each;
+
+    // Where each is born: in the emitter, or where the particle it is born from is.
+    let bornX: number[];
+    let bornY: number[];
+    if (parents) {
+      bornX = new Array<number>(count);
+      bornY = new Array<number>(count);
+      for (let at = 0; at < count; at++) {
+        bornX[at] = parents.positions[2 * Math.floor(at / each)];
+        bornY[at] = parents.positions[2 * Math.floor(at / each) + 1];
+      }
+    } else {
+      const places = keep(born(system.emitter, count));
+      [bornX, bornY] = [places.column('x') ?? [], places.column('y') ?? []];
+    }
+    const [centerX, centerY] = parents ? [bornX, bornY] : middle(system.emitter).map(point => filled(count, point));
+
+    // What each picked, a column of the numbers drawn for all of them.
+    const drawn = random.floats(count * PICKS.length);
+    const pick = (name: (typeof PICKS)[number]) => {
+      const at = PICKS.indexOf(name) * count;
+      return drawn.slice(at, at + count);
+    };
+
+    // The speed each starts with, and the launch added to it.
+    const zeros = filled(count, 0);
+    const speedX = rangeOf(SCALES(system.speedX, shorter)).atMany(zeros, pick('startX'));
+    const speedY = rangeOf(SCALES(system.speedY, shorter)).atMany(zeros, pick('startY'));
     if (system.launch.speed.min !== 0 || system.launch.speed.max !== 0) {
       const impulse = keep(keep(new Impulse(system.launch.angle, system.launch.spread, rangeOf(SCALES(system.launch.speed, shorter)))).withOutward(system.launch.outward));
-      set(made => made.withLaunch(impulse));
+      const flat = (xs: number[], ys: number[]) => keep(Table.fromColumns(['x', 'y'], [xs, ys])).values();
+      const launched = impulse.velocityMany(flat(bornX, bornY), flat(centerX, centerY), pick('launchAt'), pick('launchSpeed'));
+      for (let at = 0; at < count; at++) {
+        speedX[at] += launched[2 * at];
+        speedY[at] += launched[2 * at + 1];
+      }
     }
-    set(made => made.withGravity(system.gravity * shorter));
-    set(made => made.withDrag(system.drag));
-    set(made => made.withWind(system.windX * shorter, system.windY * shorter));
-    set(made => made.withOrbitalVelocity(rangeOf(system.orbit)));
-    set(made => made.withRadialVelocity(rangeOf(SCALES(system.push, shorter))));
-    const swirl = Math.max(1, shorter / system.noise.frequency);
-    if (system.noise.strength.min !== 0 || system.noise.strength.max !== 0) {
-      set(made => made.withNoise(rangeOf(SCALES(system.noise.strength, shorter)), swirl));
-      set(made => made.withNoiseOctaves(system.noise.octaves));
-      set(made => made.withNoiseScroll(system.noise.scrollX, system.noise.scrollY));
-      set(made => made.withNoiseDamping(system.noise.damping));
-    }
-    if (system.noise.sizeAmount > 0 || system.noise.rotationAmount > 0) {
-      const noise = keep(new PoseNoise(system.noise.sizeAmount, system.noise.rotationAmount, swirl, BigInt(Math.round(finite(seed, 1)))));
-      set(made => made.withPoseNoise(noise));
-    }
+
+    // How far each is from the moment of the life that is drawn, and where it falls in a looping cycle.
+    const spread = system.ageSpread > 0 ? pick('phase').map(share => (2 * share - 1) * system.ageSpread) : zeros;
+    const phase = system.ageSpread > 0 ? pick('phase') : zeros;
+
+    // A start color that each picks a place of the gradient for.
+    const startColors = system.startColor ? keep(gradientOf(gradientStops(system.startColor)).colorsAt(pick('color'))) : null;
+    const members = keep(
+      Table.fromColumns(
+        startColors ? [...MEMBER_FIELDS, ...COLOR_FIELDS] : MEMBER_FIELDS,
+        [
+          bornX,
+          bornY,
+          centerX,
+          centerY,
+          speedX,
+          speedY,
+          pick('velocityX'),
+          pick('velocityY'),
+          pick('orbital'),
+          pick('radial'),
+          pick('noise'),
+          phase,
+          spread,
+          pick('size'),
+          pick('opacity'),
+          pick('hue'),
+          pick('rotation'),
+          ...(startColors ? COLOR_FIELDS.map(field => startColors.column(field) ?? zeros) : []),
+        ],
+      ),
+    );
+
+    // How they move over a life, each setting a step of the library's motion, which keeps the one before it until `dispose`.
+    let moved: MotionLike = keep(new Motion());
+    const move = (change: (motion: MotionLike) => MotionLike) => void (moved = keep(change(moved)));
+    move(motion => motion.withVelocity(keep(CurveRange.fromNumber(0)), keep(CurveRange.fromNumber(0))));
+    move(motion => motion.withOrbital(rangeOf(system.orbit)));
+    move(motion => motion.withRadial(rangeOf(SCALES(system.push, shorter))));
+    move(motion => motion.withGravity(system.gravity * shorter));
+    move(motion => motion.withDrag(system.drag));
+    move(motion => motion.withWind(system.windX * shorter, system.windY * shorter));
+    move(motion => motion.withNoiseOctaves(system.noise.octaves));
+    move(motion => motion.withNoiseScroll(system.noise.scrollX, system.noise.scrollY));
+    move(motion => motion.withNoiseDamping(system.noise.damping));
     if (system.bounce) {
       const [x, y] = [system.bounceInset * width, system.bounceInset * height];
-      set(made => made.withBounds(x, y, width - x, height - y));
+      move(motion => motion.withBounds(x, y, width - x, height - y));
     }
+    const swirl = Math.max(1, shorter / system.noise.frequency);
+    if (system.noise.strength.min !== 0 || system.noise.strength.max !== 0) {
+      move(motion => motion.withNoise(rangeOf(SCALES(system.noise.strength, shorter)), swirl, seeded));
+    }
+
+    let ensemble: EnsembleLike = keep(
+      new Ensemble(
+        moved,
+        members,
+        { looping: loop, history: system.trail.length, historyFade: system.trail.fade, tag: group },
+        rangeOf(SCALES(system.size, shorter / 100)),
+        rangeOf(system.opacity),
+        rangeOf(system.rotation),
+        keep(CurveRange.fromNumber(0)),
+      ),
+    );
+    const set = (change: (ensemble: EnsembleLike) => EnsembleLike) => void (ensemble = keep(change(ensemble)));
+    if (lifetime) set(ensemble => ensemble.withLifetimeColors(keep(gradientOf(lifetime).colorsAt(LIFETIME_TIMES)).values()));
+    if (schedule) set(ensemble => ensemble.withSchedule(schedule!, pick('lifetime')));
+
     const { sizeBySpeed, rotationBySpeed, colorBySpeed } = system;
     const changesColor = colorBySpeed.slow.some(channel => channel !== 255) || colorBySpeed.fast.some(channel => channel !== 255);
     if (sizeBySpeed.slow !== 1 || sizeBySpeed.fast !== 1 || rotationBySpeed.slow !== 0 || rotationBySpeed.fast !== 0 || changesColor) {
@@ -714,44 +943,40 @@ export const toSystem = (def: SystemDef, width: number, height: number, seed: nu
         step(response => response.withRotation(curve));
       }
       if (changesColor) {
-        // The color at each speed from the slowest to the fastest: a mix of the slow color and the fast one.
-        const colors = Array.from({ length: SPEED_COLOR_STEPS + 1 }, (_, at) => {
-          const mix = at / SPEED_COLOR_STEPS;
-          return [...colorBySpeed.slow.map((channel, index) => channel + (colorBySpeed.fast[index] - channel) * mix), 255];
-        });
-        step(response => response.withColors(colors.flat()));
+        // The color at each speed from the slowest to the fastest is a mix of the slow color and the fast one, channel by channel, which the library
+        // reads off a gradient between the two.
+        const stop = (rgb: [number, number, number], at: number) => keep(new ColorStop(keep(Color.fromRgba(rgb[0], rgb[1], rgb[2], 255)), at));
+        const between = keep(keep(new Gradient([stop(colorBySpeed.slow, 0), stop(colorBySpeed.fast, 1)])).withInterpolation({ space: ColorSpace.Srgb, hue: HueDirection.Shorter }));
+        step(response => response.withColors(keep(between.colorsAt(LIFETIME_TIMES)).values()));
       }
-      set(made => made.withSpeedResponse(response));
+      set(ensemble => ensemble.withSpeedResponse(response));
     }
-    if (system.stretch > 0) set(made => made.withVelocityStretch(system.stretch / shorter));
-    if (root && system.emission.enabled) {
-      const { duration, looping, rate, burst, lifetime: lives } = system.emission;
-      let schedule: ScheduleLike = keep(new Schedule(Math.max(duration, 0.01)));
-      const step = (change: (schedule: ScheduleLike) => ScheduleLike) => void (schedule = keep(change(schedule)));
-      step(schedule => schedule.withLooping(looping));
-      step(schedule => schedule.withRate(rate));
-      if (burst > 0) step(schedule => schedule.withBurst(0, burst));
-      step(schedule => schedule.withLifetime(Math.min(lives.min, lives.max), Math.max(lives.min, lives.max)));
-      set(made => made.withEmission(schedule));
+    if (system.noise.sizeAmount > 0 || system.noise.rotationAmount > 0) {
+      const noise = keep(new PoseNoise(system.noise.sizeAmount, system.noise.rotationAmount, swirl, seeded));
+      set(ensemble => ensemble.withPoseNoise(noise));
     }
-    set(made => made.withAgeSpread(system.ageSpread));
-    set(made => made.withTrail(system.trail.length));
-    set(made => made.withTrailFade(system.trail.fade));
-    set(made => made.withTrailHardness(system.trail.hardness));
-    set(made => made.withProgress(finite(progress, 0.5, 0, 1)));
-    set(made => made.withLooping(loop));
+    if (system.stretch > 0) set(ensemble => ensemble.withVelocityStretch(system.stretch / shorter));
+    if (sheet[0] * sheet[1] > 1 && system.sprite) set(ensemble => ensemble.withFrames(sheet[0] * sheet[1], system.sprite!.cycles));
+
+    // The systems born from each particle, where it is once it reaches their age.
     for (const child of system.children) {
-      const born = make(child.system, false);
-      set(made => made.withSubEmitter(child.age, born));
+      const places = moved.atMany(
+        keep(new Movers(members)),
+        Array.from({ length: count }, (_, at) => at),
+        filled(count, child.age),
+      );
+      const inside = make(child.system, false, { count, positions: places });
+      set(ensemble => ensemble.withChild(child.age, inside, filled(count, Math.max(0, Math.round(child.system.count)))));
     }
-    return made;
+    return ensemble;
   };
 
   const root = withModules(def);
   const blend = blendOf(root.blend);
   natives.push(blend);
   return {
-    system: make(def, true),
+    ensemble: make(def, true, null),
+    groups,
     blend,
     duration: root.emission.enabled ? root.emission.duration : 0,
     dispose: () => release(...natives),

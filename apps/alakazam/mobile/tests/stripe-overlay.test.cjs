@@ -9,6 +9,7 @@ const { STRIPE_AT, STRIPE_DEFAULTS, STRIPE_LOOKS, STRIPE_WORDS, decodeWords, enc
   '@abra/core/color': nothing,
   '@abra/core/image': nothing,
   '@abra/core/sprites': nothing,
+  '@abra/core/table': nothing,
   '@/src/lib/fonts/text-image': { installedFamilies: () => [], renderText: () => null },
   '@/src/lib/native/native-handles': { owning: work => work(x => x) },
 });

@@ -64,12 +64,23 @@ A pixel takes its color from the closest place on the line. Trails are drawn fir
 
 ## Thousands at once
 
-When you work out thousands of sprites, making an object for each one is slow, and slower still across a language binding where every call has a cost. `add_sprite_values` and `add_trail_values` take the sprites and trails as flat lists of numbers instead, in one call, and draw exactly what the objects draw.
+When you work out thousands of sprites, making an object for each one is slow, and slower still across a language binding where every call has a cost. `add_sprites` takes a [`Table`](../utilities#tables) with a row for each sprite instead, in one call, and draws exactly what the objects draw. `add_trails` does the same for trails.
 
-- A sprite is 16 numbers: `x`, `y`, `size`, `opacity`, `red`, `green`, `blue` (0 to 255), `hardness`, `rotation`, then `1` and a point `x`, `y` when its color is read from the image there (`0`, `0`, `0` when it is not), then `stretch`, and the `columns`, `rows` and `frame` of a texture that is a grid of frames (`1`, `1`, `0` when it is not).
-- A trail point is 7 numbers: `x`, `y`, `width`, `opacity`, `red`, `green`, `blue`. `add_trail_values` also takes how many points each trail has.
-- The sprites in one call share a blend and a texture, and the trails share a hardness and a blend. Call it again for another group.
-- A list that is not a whole number of sprites, or lengths that do not match the points, panics.
+```rust
+use abra::abra_core::Table;
+
+let places = Table::new(&["x", "y", "size", "opacity"], vec![40.0, 60.0, 6.0, 0.8, 90.0, 20.0, 4.0, 1.0]);
+sprites().add_sprites(&places, SpriteBatch::new().with_hardness(1.0)).apply(&mut image);
+```
+
+The table is read by field name, so it can hold more fields than are used, in any order:
+
+- A sprite needs `x`, `y` and `size`. It may also have `opacity` (1.0 when it has none), `red`, `green` and `blue` (0 to 255, 255), `rotation` in degrees (0), `stretch` (0), `frame` (0) and `hardness`, and `born_x` and `born_y` when its color is read from the image there.
+- A trail point needs `x`, `y`, `size` (half the width of the trail there, as a sprite's `size` is half its width) and `trail`. A change in `trail` starts the next trail, so the points of a trail are rows one after the other, from tail to head. It may also have `opacity`, `red`, `green` and `blue`.
+- What the sprites in one call share is a `SpriteBatch`: the blend, the texture, the `hardness` of a row that has no field for it, the grid of frames of a texture (`with_frames`) and whether the color is read from the image (`with_picture_color`). A `TrailBatch` has the blend and the hardness. Call it again for another group.
+- A table that has no `x`, `y` or `size` (or `trail` for trails) panics.
+
+A table made by another call of the library, such as `Random::points_in_circle` or `Ensemble::evaluate`, is drawn as it is, without its numbers being copied out and back.
 
 ## Hardness
 

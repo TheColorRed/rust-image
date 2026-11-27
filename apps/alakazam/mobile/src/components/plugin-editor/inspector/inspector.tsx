@@ -95,6 +95,8 @@ export function Inspector({
                 itemKey={item.key}
                 label={item.label}
                 source={item.source}
+                pluginId={item.pluginId}
+                assets={item.assets}
                 multiple={item.multiple}
                 onFiles={onFiles}
               />

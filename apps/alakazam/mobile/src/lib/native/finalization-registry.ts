@@ -13,7 +13,7 @@ type Entry = { reference: WeakRef<object>; held: unknown };
 type Engine = { FinalizationRegistry?: unknown; WeakRef?: unknown };
 
 /** How often the registered wrappers are checked while there are any, in milliseconds. */
-export const SWEEP_MS = 2000;
+const SWEEP_MS = 2000;
 
 /** Installs the registry on `target` when it has none and has `WeakRef`. Returns what a test needs to run a check by hand. */
 export function installFinalizationRegistry(target: Engine, sweepMs = SWEEP_MS) {

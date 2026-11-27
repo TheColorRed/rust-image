@@ -3,6 +3,7 @@ import { pluginEditorItems, pluginEditorRebuild } from '@/src/state/plugin-edito
 import { memo, useEffect, useRef, useState } from 'react';
 import { InspectorNumberField } from './inspector-number-field';
 import { InspectorRow } from './inspector-row';
+import { clamp } from '@/src/lib/utils/clamp';
 
 /**
  * One number a plugin put in its inspector, a field across the right of its name. Each number typed is held to `min` and `max`, and then
@@ -38,7 +39,7 @@ export const InspectorNumber = memo(function InspectorNumber({
   const set = (typed: number) => {
     // What is typed that is not a number is not taken, so the plugin is never given a NaN.
     if (!isReal(typed)) return;
-    const limited = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, typed));
+    const limited = clamp(typed, min ?? -Infinity, max ?? Infinity);
     setCurrent(limited);
     const item = pluginEditorItems.value.find(each => each.key === itemKey);
     if (item?.kind === 'number') item.onChange?.(limited);

@@ -3,8 +3,12 @@ use avif_decode::Image as Decoded;
 
 /// Reads an AVIF file and returns the image data. Deeper than 8 bit images are scaled down to 8 bit.
 pub fn read_avif(p_file: impl Into<String>) -> Result<Image, String> {
-  let bytes = std::fs::read(p_file.into()).map_err(|e| format!("Failed to open file: {e}"))?;
-  let decoded = avif_decode::Decoder::from_avif(&bytes)
+  decode_avif(&std::fs::read(p_file.into()).map_err(|e| format!("Failed to open file: {e}"))?)
+}
+
+/// Decodes AVIF bytes held in memory (see [`read_avif`]).
+pub fn decode_avif(p_bytes: &[u8]) -> Result<Image, String> {
+  let decoded = avif_decode::Decoder::from_avif(p_bytes)
     .and_then(|decoder| decoder.to_image())
     .map_err(|e| format!("Failed to decode AVIF image: {e}"))?;
 

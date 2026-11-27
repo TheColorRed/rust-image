@@ -1,24 +1,15 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const { test } = require('node:test');
-const babel = require(
-  require.resolve('@babel/core', {
-    paths: [path.dirname(require.resolve('@react-native/babel-preset'))],
-  }),
-);
+const { loadTs } = require('./load-ts.cjs');
 
-const filename = path.join(__dirname, '..', 'src', 'lib', 'tools', 'crop.ts');
-const { code } = babel.transformSync(fs.readFileSync(filename, 'utf8'), {
-  filename,
-  babelrc: false,
-  configFile: false,
-  presets: ['module:@react-native/babel-preset'],
-});
-const loaded = { exports: {} };
-vm.runInThisContext(`(function (module, exports, require) {${code}
-})`)(loaded, loaded.exports, require);
+// Only the numbers are tested here, so the native transform and the handle release are stand-ins that are never called.
+const loaded = {
+  exports: loadTs('lib/tools/crop.ts', {
+    '@abra/core/transform': { transform: {} },
+    '@/src/lib/native/native-handles': { release() {} },
+    '@/src/lib/utils/clamp': loadTs('lib/utils/clamp.ts', {}),
+  }),
+};
 const {
   FULL_CROP,
   MIN_CROP_SIDE,
@@ -41,6 +32,9 @@ const {
   zoomOutToFrame,
   zoomToFrame,
 } = loaded.exports;
+
+/** How the preview shows the photo (see `PreviewView`). */
+const view = (box, scale, translate, rotation = 0) => ({ box, scale, translate, rotation });
 
 const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} !== ${expected}`);
 
@@ -106,8 +100,8 @@ test('a crop on the screen maps back to the same part of a turned photo', () => 
   const box = { width: 320, height: 480 };
   const turn = Math.PI / 9;
   const rect = { left: 0.2, top: 0.3, right: 0.7, bottom: 0.8 };
-  const frame = cropToScreen(rect, photo, box, 1.6, { x: 12, y: -30 }, turn);
-  const back = screenToCrop(frame, photo, box, 1.6, { x: 12, y: -30 }, turn);
+  const frame = cropToScreen(rect, photo, view(box, 1.6, { x: 12, y: -30 }, turn));
+  const back = screenToCrop(frame, photo, view(box, 1.6, { x: 12, y: -30 }, turn));
   close(back.left, rect.left);
   close(back.top, rect.top);
   close(back.right, rect.right);
@@ -228,7 +222,7 @@ test('a crop outside the visible bounds slides back inside them', () => {
 test('a full crop at 1x fills the photo as it is fitted in the preview', () => {
   const photo = { width: 400, height: 300 };
   const box = { width: 200, height: 300 };
-  const frame = cropToScreen(FULL_CROP, photo, box, 1, { x: 0, y: 0 });
+  const frame = cropToScreen(FULL_CROP, photo, view(box, 1, { x: 0, y: 0 }));
   assert.deepEqual(frame, { left: 0, top: 75, right: 200, bottom: 225 });
 });
 
@@ -241,7 +235,7 @@ test('a crop on screen maps back to the same crop in the photo at any zoom and p
     [2.5, { x: 30, y: -40 }],
     [0.8, { x: -12, y: 5 }],
   ]) {
-    const back = screenToCrop(cropToScreen(rect, photo, box, scale, translate), photo, box, scale, translate);
+    const back = screenToCrop(cropToScreen(rect, photo, view(box, scale, translate)), photo, view(box, scale, translate));
     close(back.left, rect.left);
     close(back.top, rect.top);
     close(back.right, rect.right);
@@ -252,8 +246,8 @@ test('a crop on screen maps back to the same crop in the photo at any zoom and p
 test('zooming the photo under a fixed frame changes the crop, not the frame', () => {
   const photo = { width: 400, height: 300 };
   const box = { width: 200, height: 300 };
-  const frame = cropToScreen({ left: 0.25, top: 0.25, right: 0.75, bottom: 0.75 }, photo, box, 1, { x: 0, y: 0 });
-  const zoomed = screenToCrop(frame, photo, box, 2, { x: 0, y: 0 });
+  const frame = cropToScreen({ left: 0.25, top: 0.25, right: 0.75, bottom: 0.75 }, photo, view(box, 1, { x: 0, y: 0 }));
+  const zoomed = screenToCrop(frame, photo, view(box, 2, { x: 0, y: 0 }));
   close(zoomed.left, 0.375);
   close(zoomed.right, 0.625);
 });
@@ -262,11 +256,11 @@ test('the photo is zoomed to cover a frame that would show past its edge', () =>
   const photo = { width: 400, height: 300 };
   const box = { width: 200, height: 300 };
   const frame = { left: 0, top: 75, right: 200, bottom: 225 };
-  const limited = coverCropFrame(frame, photo, box, 1, { x: 0, y: 0 });
+  const limited = coverCropFrame(frame, photo, view(box, 1, { x: 0, y: 0 }));
   close(limited.scale, 1);
   close(limited.x, 0);
   close(limited.y, 0);
-  const pannedOff = coverCropFrame(frame, photo, box, 1, { x: 80, y: -80 });
+  const pannedOff = coverCropFrame(frame, photo, view(box, 1, { x: 80, y: -80 }));
   close(pannedOff.x, 0);
   close(pannedOff.y, 0);
 });
@@ -275,14 +269,14 @@ test('a frame larger than the photo at this zoom raises the zoom to cover it', (
   const photo = { width: 400, height: 300 };
   const box = { width: 200, height: 300 };
   const frame = { left: 0, top: 0, right: 200, bottom: 300 };
-  const covered = coverCropFrame(frame, photo, box, 0.5, { x: 0, y: 0 });
+  const covered = coverCropFrame(frame, photo, view(box, 0.5, { x: 0, y: 0 }));
   close(covered.scale, 2);
 });
 
 test('zooming to a crop that is centred in the box only raises the zoom', () => {
   const box = { width: 200, height: 300 };
   const frame = { left: 50, top: 100, right: 150, bottom: 200 };
-  const zoom = zoomToFrame(frame, box, 1, { x: 0, y: 0 }, 0, 0.9, 100);
+  const zoom = zoomToFrame(frame, view(box, 1, { x: 0, y: 0 }, 0), 0.9, 100);
   close(zoom.scale, 1.8);
   close(zoom.x, 0);
   close(zoom.y, 0);
@@ -291,7 +285,7 @@ test('zooming to a crop that is centred in the box only raises the zoom', () => 
 test('zooming to an off-centre crop pans the photo so the crop lands in the middle of the box', () => {
   const box = { width: 200, height: 300 };
   const frame = { left: 100, top: 100, right: 200, bottom: 200 };
-  const zoom = zoomToFrame(frame, box, 1, { x: 0, y: 0 }, 0, 0.9, 100);
+  const zoom = zoomToFrame(frame, view(box, 1, { x: 0, y: 0 }, 0), 0.9, 100);
   close(zoom.scale, 1.8);
   close(zoom.x, -90);
   close(zoom.y, 0);
@@ -300,7 +294,7 @@ test('zooming to an off-centre crop pans the photo so the crop lands in the midd
 test('zooming to a crop follows the preview turn', () => {
   const box = { width: 200, height: 300 };
   const frame = { left: 50, top: 150, right: 150, bottom: 250 };
-  const zoom = zoomToFrame(frame, box, 1, { x: 0, y: 0 }, Math.PI / 2, 0.9, 100);
+  const zoom = zoomToFrame(frame, view(box, 1, { x: 0, y: 0 }, Math.PI / 2), 0.9, 100);
   close(zoom.scale, 1.8);
   close(zoom.x, -90);
   close(zoom.y, 0);
@@ -309,9 +303,9 @@ test('zooming to a crop follows the preview turn', () => {
 test('zooming to a crop never zooms out, and stops at the maximum zoom', () => {
   const box = { width: 200, height: 300 };
   const filling = { left: 0, top: 0, right: 200, bottom: 300 };
-  assert.equal(zoomToFrame(filling, box, 1, { x: 0, y: 0 }, 0, 0.9, 100), null);
+  assert.equal(zoomToFrame(filling, view(box, 1, { x: 0, y: 0 }, 0), 0.9, 100), null);
   const tiny = { left: 95, top: 145, right: 105, bottom: 155 };
-  const capped = zoomToFrame(tiny, box, 1, { x: 0, y: 0 }, 0, 0.9, 2);
+  const capped = zoomToFrame(tiny, view(box, 1, { x: 0, y: 0 }, 0), 0.9, 2);
   close(capped.scale, 2);
 });
 
@@ -319,7 +313,7 @@ test('zooming to a crop centres it in a smaller area above the gestures row', ()
   const box = { width: 200, height: 300 };
   const area = { left: 20, top: 20, right: 180, bottom: 180 };
   const frame = { left: 75, top: 125, right: 125, bottom: 175 };
-  const zoom = zoomToFrame(frame, box, 1, { x: 0, y: 0 }, 0, 0.9, 100, area);
+  const zoom = zoomToFrame(frame, view(box, 1, { x: 0, y: 0 }, 0), 0.9, 100, area);
   close(zoom.scale, 2.88);
   close(zoom.x, 0);
   close(zoom.y, -50);
@@ -329,7 +323,7 @@ test('zooming to a crop in a smaller area follows the preview turn', () => {
   const box = { width: 200, height: 300 };
   const area = { left: 20, top: 20, right: 180, bottom: 180 };
   const frame = { left: 75, top: 125, right: 125, bottom: 175 };
-  const zoom = zoomToFrame(frame, box, 1, { x: 0, y: 0 }, Math.PI / 2, 0.9, 100, area);
+  const zoom = zoomToFrame(frame, view(box, 1, { x: 0, y: 0 }, Math.PI / 2), 0.9, 100, area);
   close(zoom.scale, 2.88);
   close(zoom.x, -50);
   close(zoom.y, 0);
@@ -339,29 +333,29 @@ test('a crop pushed past the safe area zooms out to fit it at its size, centred'
   const box = { width: 200, height: 300 };
   const area = { left: 20, top: 20, right: 180, bottom: 180 };
   const grown = { left: 50, top: 50, right: 150, bottom: 250 };
-  const zoom = zoomOutToFrame(grown, box, 1, { x: 0, y: 0 }, 0, 0.5, area);
+  const zoom = zoomOutToFrame(grown, view(box, 1, { x: 0, y: 0 }, 0), 0.5, area);
   close(zoom.scale, 0.8);
   close(zoom.x, 0);
   close(zoom.y, -50);
   assert.equal(
-    zoomOutToFrame({ left: 75, top: 125, right: 125, bottom: 175 }, box, 1, { x: 0, y: 0 }, 0, 0.5, area),
+    zoomOutToFrame({ left: 75, top: 125, right: 125, bottom: 175 }, view(box, 1, { x: 0, y: 0 }, 0), 0.5, area),
     null,
   );
 });
 
 test('a crop pushed past the safe area slides back inside it on any side, without zooming', () => {
   const area = { left: 20, top: 20, right: 180, bottom: 180 };
-  const below = slideFrameInto({ left: 50, top: 100, right: 150, bottom: 250 }, 1, { x: 0, y: 0 }, 0, area);
+  const below = slideFrameInto({ left: 50, top: 100, right: 150, bottom: 250 }, view(null, 1, { x: 0, y: 0 }, 0), area);
   close(below.x, 0);
   close(below.y, -70);
-  const aboveLeft = slideFrameInto({ left: 0, top: -10, right: 100, bottom: 90 }, 1, { x: 5, y: 5 }, 0, area);
+  const aboveLeft = slideFrameInto({ left: 0, top: -10, right: 100, bottom: 90 }, view(null, 1, { x: 5, y: 5 }, 0), area);
   close(aboveLeft.x, 25);
   close(aboveLeft.y, 35);
-  const turned = slideFrameInto({ left: 50, top: 100, right: 150, bottom: 190 }, 1, { x: 0, y: 0 }, Math.PI / 2, area);
+  const turned = slideFrameInto({ left: 50, top: 100, right: 150, bottom: 190 }, view(null, 1, { x: 0, y: 0 }, Math.PI / 2), area);
   close(turned.x, -10);
   close(turned.y, 0);
-  assert.equal(slideFrameInto({ left: 75, top: 125, right: 125, bottom: 175 }, 1, { x: 0, y: 0 }, 0, area), null);
-  assert.equal(slideFrameInto({ left: 0, top: 0, right: 200, bottom: 200 }, 1, { x: 0, y: 0 }, 0, area), null);
+  assert.equal(slideFrameInto({ left: 75, top: 125, right: 125, bottom: 175 }, view(null, 1, { x: 0, y: 0 }, 0), area), null);
+  assert.equal(slideFrameInto({ left: 0, top: 0, right: 200, bottom: 200 }, view(null, 1, { x: 0, y: 0 }, 0), area), null);
 });
 
 test('a photo that already fits above the gestures row needs no zoom floor', () => {
@@ -377,7 +371,7 @@ test('a tall photo gets a floor that fits it above the gestures row, at any turn
     const floor = cropZoomFloor(photo, box, cover, turn);
     assert.ok(floor < 1);
     const centre = panToCentreAboveBar(cover, turn);
-    const bounds = photoBoundsOnScreen(photo, box, floor, centre, turn);
+    const bounds = photoBoundsOnScreen(photo, view(box, floor, centre, turn));
     assert.ok(bounds.top >= -1e-9, `top ${bounds.top}`);
     assert.ok(bounds.bottom <= box.height - cover + 1e-9, `bottom ${bounds.bottom}`);
   }
@@ -388,7 +382,7 @@ test('the centring pan puts the photo centre in the middle of the area above the
   const box = { width: 300, height: 400 };
   const cover = 60;
   for (const turn of [0, Math.PI / 6]) {
-    const bounds = photoBoundsOnScreen(photo, box, 0.8, panToCentreAboveBar(cover, turn), turn);
+    const bounds = photoBoundsOnScreen(photo, view(box, 0.8, panToCentreAboveBar(cover, turn), turn));
     close((bounds.left + bounds.right) / 2, box.width / 2);
     close((bounds.top + bounds.bottom) / 2, (box.height - cover) / 2);
   }
@@ -402,22 +396,16 @@ test('zooming around a corner keeps that corner on the same spot of the preview'
     const translate = { x: 12, y: -30 };
     const fraction = { x: 0.2, y: 0.85 };
     const next = 0.9;
-    const pan = panToKeepPoint(fraction, photo, box, scale, translate, turn, next);
+    const pan = panToKeepPoint(fraction, photo, view(box, scale, translate, turn), next);
     const before = cropToScreen(
       { left: fraction.x, top: fraction.y, right: fraction.x, bottom: fraction.y },
       photo,
-      box,
-      scale,
-      translate,
-      turn,
+      view(box, scale, translate, turn),
     );
     const after = cropToScreen(
       { left: fraction.x, top: fraction.y, right: fraction.x, bottom: fraction.y },
       photo,
-      box,
-      next,
-      pan,
-      turn,
+      view(box, next, pan, turn),
     );
     close(after.left, before.left);
     close(after.top, before.top);

@@ -39,6 +39,7 @@ export const gradientControl: MixedControl = {
   kind: 'mixed',
   key: GRADIENT_KEY,
   label: 'Gradient',
+  examples: ['make a gradient', 'add a color gradient over the photo', 'fade from one color to another', 'colored overlay that fades', 'gradient overlay', 'two colors blending across the photo', 'a color wash over the picture'],
   thumb: photo => gradientOverlay(photo, []),
   tool: (photo, [values], { preloaded }) => gradientOverlay(photo, values, preloaded),
   controls: [
@@ -172,6 +173,7 @@ export const stripeControl: MixedControl = {
   kind: 'mixed',
   key: STRIPE_KEY,
   label: 'Title Bars',
+  examples: ['add a title', 'put text on a banner', 'add a caption bar', 'write words on the photo', 'title bar with text'],
   thumb: photo => stripeOverlay(photo, []),
   // The values of each slider, in the order they are found: the position, the angle, the sub stripe's gap and shift, the strength (with what the
   // pickers saved after it), the size and the padding.

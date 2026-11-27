@@ -38,12 +38,6 @@ const fontOf = (family: string): FontLike | null => {
   return loaded.get(path)!;
 };
 
-/** Lets go of the loaded fonts, for when the screen using them closes. They are loaded again when next used. */
-export const releaseFonts = () => {
-  release(...loaded.values());
-  loaded.clear();
-};
-
 const ALIGN = { left: TextAlign.Left, center: TextAlign.Center, right: TextAlign.Right };
 
 /**

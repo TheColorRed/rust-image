@@ -10,6 +10,7 @@ export const detail: EditSection = {
       kind: 'action',
       key: 'action-smooth',
       label: 'Soften',
+      examples: ['soften the photo', 'make it less harsh', 'gentle softening', 'less sharp'],
       deferred: true,
       tool: photo => smooth().applyDeferred(photo),
       thumb: photo => smooth().apply(photo),

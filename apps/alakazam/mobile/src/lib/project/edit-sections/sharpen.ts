@@ -12,6 +12,7 @@ export const sharpen: EditSection = {
       kind: 'slider',
       key: 'action-sharpen',
       label: 'Sharpen',
+      examples: ['sharpen', 'the photo is blurry, make it sharper', 'more detail', 'crisper edges'],
       min: 0,
       max: 100,
       step: 1,

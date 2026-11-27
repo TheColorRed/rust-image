@@ -1,7 +1,7 @@
 $schema: https://alakazam-image-editor.s3.us-east-1.amazonaws.com/plugins/plugin.schema.json
 id: alakazam.object-remover
 name: Object Remover
-version: 1.0.1
+version: 1.0.2
 description: Remove unwanted objects from photos in the Cleanup tab.
 
 # The remover can use either available inpainting model.
@@ -15,6 +15,15 @@ contributes:
       items:
         - path: Remove Objects
           entry: remove-objects.js
+          examples:
+            - remove the person
+            - erase that sign
+            - get rid of the trash can
+            - take out the car
+            - delete the people in the background
+            - clean up the photo by removing things
+            - remove wires and poles
+            - take a stranger out of my picture
 
 files:
   - path: remove-objects.js

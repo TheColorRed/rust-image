@@ -1,5 +1,4 @@
 import { NumberBox } from '@/src/components/color-picker/color-picker-dialog';
-import { clamp } from '@/src/lib/color/color-math';
 import { CURVE_SURFACE_COLORS } from '@/src/lib/color/surface-colors';
 import { sortedCurve } from '@/src/lib/curve/curve-samples';
 import { useOwning } from '@/src/lib/native/native-handles';
@@ -9,6 +8,7 @@ import { CurveEditor } from '@alakazam/mobile';
 import { VesselView } from '@vessel/react-native';
 import { useState } from 'react';
 import { Modal, PixelRatio, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { clamp } from '@/src/lib/utils/clamp';
 
 const CARD_PADDING = 14;
 const PLOT_HEIGHT = 200;
@@ -22,7 +22,7 @@ const pairs = (list: number[]): CurveValue => Array.from({ length: list.length /
 /**
  * The curve editor, which opens from a curve control the way the color picker opens from a color. The curve and its points are drawn, and the touches on
  * them taken, by a native surface (`CurveEditor`: abra draws the picture and Vessel renders it); this is the rest: the shapes to start from, the fields of
- * the selected point, and Remove, OK and Cancel. It is shown by `CurvePickerHost` when something asks with `pickCurve`, and answers with the curve on OK or
+ * the selected point, and Remove, OK and Cancel. It is shown by `PickerHost` when something asks with `pickCurve`, and answers with the curve on OK or
  * nothing on Cancel.
  */
 export function CurvePickerDialog({ request, onDone }: { request: CurvePickerRequest; onDone: (result: CurveValue | null) => void }) {

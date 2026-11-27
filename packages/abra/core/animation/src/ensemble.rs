@@ -1,21 +1,55 @@
-use abra_core::{Color, Curve, CurveRange, value_noise};
+use abra_core::{Color, Curve, CurveRange, Table, value_noise};
 use rayon::prelude::*;
 
 use crate::schedule::Schedule;
-use crate::motion::{MOVER_VALUES, Motion, Mover};
+use crate::motion::{Motion, Mover};
 
-/// How many numbers describe one member in [`Ensemble::new`]: its mover ([`MOVER_VALUES`]: where it starts, the point it turns around, its start
-/// speed, and its picks for the velocity in x and y, the orbital turn, the radial push and the noise), then `phase` and `spread` (where it falls in a
-/// looping cycle, and how far its age is from the ensemble's progress), the picks for its size, opacity, hue and rotation, and its start color: `1.0`
-/// and `red`, `green`, `blue`, `alpha` (0 to 255) when it has one, or five zeros when it has none.
-pub const MEMBER_VALUES: usize = MOVER_VALUES + 2 + 4 + 5;
+/// The fields of the table of members that [`Ensemble::new`] reads, which a table may hold in any order and may leave all but the first two out of:
+/// - `born_x` and `born_y`: where a member starts. Every table has them.
+/// - `center_x` and `center_y`: the point it turns around and moves away from (0 when it has none).
+/// - `speed_x` and `speed_y`: how far it travels over a whole life, in each direction, before anything else moves it (0).
+/// - `velocity_x_pick`, `velocity_y_pick`, `orbital_pick`, `radial_pick` and `noise_pick`: what it picked from each range of the [`Motion`], from 0.0
+///   (the lower curve) to 1.0 (the upper) (0.5).
+/// - `phase` and `spread`: where it falls in a looping cycle, and how far its age is from the ensemble's progress (0).
+/// - `size_pick`, `opacity_pick`, `hue_pick` and `rotation_pick`: what it picked from the size, opacity, hue and rotation ranges (0.5).
+/// - `red`, `green`, `blue` and `alpha` (0 to 255): the color it starts with. Either the table has all four, and every member has a start color,
+///   or it has none of them, and no member has one.
+pub const MEMBER_FIELDS: [&str; 21] = [
+  "born_x",
+  "born_y",
+  "center_x",
+  "center_y",
+  "speed_x",
+  "speed_y",
+  "velocity_x_pick",
+  "velocity_y_pick",
+  "orbital_pick",
+  "radial_pick",
+  "noise_pick",
+  "phase",
+  "spread",
+  "size_pick",
+  "opacity_pick",
+  "hue_pick",
+  "rotation_pick",
+  "red",
+  "green",
+  "blue",
+  "alpha",
+];
 
-/// How many numbers describe one member at one moment in the lists of a [`Frame`]: `x`, `y`, `size`, `opacity`, `red`, `green`, `blue` (0 to 255),
-/// `rotation`, the place it started, `x` and `y`, how much longer than wide it is (`stretch`, 0.0 for not at all) and its `frame` (a whole number).
-pub const POSE_VALUES: usize = 12;
+/// The fields of a table of poses in a [`Frame`], one row for each member at one moment: `x`, `y`, `size`, `opacity`, `red`, `green`, `blue` (0 to 255),
+/// `rotation`, the place it started (`born_x`, `born_y`), how much longer than wide it is (`stretch`, 0.0 for not at all) and its `frame` (a whole
+/// number). They are named as the sprite renderer reads them, so a table of poses is drawn as it is.
+pub const POSE_FIELDS: [&str; 12] = ["x", "y", "size", "opacity", "red", "green", "blue", "rotation", "born_x", "born_y", "stretch", "frame"];
 
-/// How many numbers describe one place along the history of a member in the lists of a [`Frame`]: `x`, `y`, `size`, `opacity`, `red`, `green`, `blue`.
-pub const HISTORY_POINT_VALUES: usize = 7;
+/// The fields of a table of history points in a [`Frame`], one row for each place along the history of a member: `x`, `y`, `size`, `opacity`, `red`,
+/// `green`, `blue` (0 to 255), and `trail`, which history the place belongs to (the places of one history are rows one after the other, and a change of
+/// `trail` starts the next).
+pub const HISTORY_FIELDS: [&str; 8] = ["x", "y", "size", "opacity", "red", "green", "blue", "trail"];
+
+/// How many numbers describe one place along a history while it is being gathered: `x`, `y`, `size`, `opacity`, `red`, `green`, `blue`.
+const HISTORY_VALUES: usize = 7;
 
 /// How many pieces the color over a life is cut into in the table [`Ensemble::with_lifetime_colors`] takes (it has one more color than this).
 pub const LIFETIME_STEPS: usize = 256;
@@ -173,20 +207,18 @@ struct Child {
   first: Vec<usize>,
 }
 
-/// A run of members that came from ensembles with the same tag, as one list of numbers ([`POSE_VALUES`] for each).
+/// A run of members that came from ensembles with the same tag, as a [`Table`] of poses (see [`POSE_FIELDS`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PoseRun {
   pub tag: u32,
-  pub values: Vec<f32>,
+  pub poses: Table,
 }
 
-/// A run of histories that came from ensembles with the same tag: the places of all of them one after the other ([`HISTORY_POINT_VALUES`] for each),
-/// and how many places each has.
+/// A run of histories that came from ensembles with the same tag, as a [`Table`] of their places (see [`HISTORY_FIELDS`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct HistoryRun {
   pub tag: u32,
-  pub values: Vec<f32>,
-  pub lengths: Vec<u32>,
+  pub points: Table,
 }
 
 /// What an ensemble makes at a moment: its members in the order they come, and the histories of the ones that have moved.
@@ -196,9 +228,31 @@ pub struct Frame {
   pub histories: Vec<HistoryRun>,
 }
 
-impl Frame {
+/// The numbers of a run of poses while a frame is gathered, one pose after the other.
+#[derive(Clone, Debug)]
+struct PoseValues {
+  tag: u32,
+  values: Vec<f32>,
+}
+
+/// The numbers of a run of histories while a frame is gathered: the places of all of them one after the other, and how many places each has.
+#[derive(Clone, Debug)]
+struct HistoryValues {
+  tag: u32,
+  values: Vec<f32>,
+  lengths: Vec<u32>,
+}
+
+/// What is gathered for a frame, which is made into its tables once everything is in.
+#[derive(Clone, Debug, Default)]
+struct Gathered {
+  poses: Vec<PoseValues>,
+  histories: Vec<HistoryValues>,
+}
+
+impl Gathered {
   /// Puts what `p_next` has after what this has, joining the runs where one ends and the next is the same kind.
-  fn append(&mut self, p_next: Frame) {
+  fn append(&mut self, p_next: Gathered) {
     for run in p_next.poses {
       match self.poses.last_mut() {
         Some(last) if last.tag == run.tag => last.values.extend(run.values),
@@ -215,6 +269,28 @@ impl Frame {
       }
     }
   }
+
+  /// The tables of the frame: each pose run as it is, and each history run with the history every place belongs to.
+  fn into_frame(self) -> Frame {
+    Frame {
+      poses: self.poses.into_iter().map(|run| PoseRun { tag: run.tag, poses: Table::new(&POSE_FIELDS, run.values) }).collect(),
+      histories: self
+        .histories
+        .into_iter()
+        .map(|run| {
+          let mut points = Vec::with_capacity(run.values.len() / HISTORY_VALUES * HISTORY_FIELDS.len());
+          let mut places = run.values.chunks_exact(HISTORY_VALUES);
+          for (trail, length) in run.lengths.iter().enumerate() {
+            for place in places.by_ref().take(*length as usize) {
+              points.extend_from_slice(place);
+              points.push(trail as f32);
+            }
+          }
+          HistoryRun { tag: run.tag, points: Table::new(&HISTORY_FIELDS, points) }
+        })
+        .collect(),
+    }
+  }
 }
 
 /// How many members a run has to have before they are worked out on all the cores; a shorter run is not worth the hand-over.
@@ -224,7 +300,7 @@ const PARALLEL_FROM: usize = 256;
 const PARALLEL_PIECE: usize = 32;
 
 /// Many things that live and end together: where each starts, what it picked at random, and how its size, opacity, rotation, hue and color follow its
-/// life. [`Ensemble::evaluate`] says how every one of them looks at a moment, in one call, as lists of numbers, so thousands of members cost a frame no
+/// life. [`Ensemble::evaluate`] says how every one of them looks at a moment, in one call, as tables of numbers, so thousands of members cost a frame no
 /// more than one call does. Nothing here draws or knows what the members are.
 #[derive(Clone, Debug)]
 pub struct Ensemble {
@@ -253,22 +329,38 @@ pub struct Ensemble {
 }
 
 impl Ensemble {
-  /// An ensemble of the members in `p_values`, [`MEMBER_VALUES`] numbers for each, that move as `p_motion` says. The size, opacity, rotation and hue
+  /// An ensemble of the members in a table (see [`MEMBER_FIELDS`] for what it reads), that move as `p_motion` says. The size, opacity, rotation and hue
   /// are ranges of the life, read with each member's pick.
   ///
   /// # Panics
-  /// When the length of `p_values` is not a whole number of members.
+  /// When the table has no `born_x` or `born_y` field, or has some but not all of `red`, `green`, `blue` and `alpha`.
   pub fn new(
-    p_motion: Motion, p_values: &[f32], p_options: EnsembleOptions, p_size: CurveRange, p_opacity: CurveRange, p_rotation: CurveRange, p_hue: CurveRange,
+    p_motion: Motion, p_members: &Table, p_options: EnsembleOptions, p_size: CurveRange, p_opacity: CurveRange, p_rotation: CurveRange, p_hue: CurveRange,
   ) -> Ensemble {
-    assert!(p_values.len() % MEMBER_VALUES == 0, "a member is {MEMBER_VALUES} numbers");
-    let mut movers = Vec::new();
-    let mut members = Vec::new();
-    for value in p_values.chunks_exact(MEMBER_VALUES) {
-      movers.push(Mover::from_values(&value[..MOVER_VALUES]));
-      let rest = &value[MOVER_VALUES..];
-      let start = (rest[6] != 0.0).then(|| [rest[7], rest[8], rest[9], rest[10]].map(|channel| channel.clamp(0.0, 255.0) as u8));
-      members.push(Member { phase: rest[0], spread: rest[1], size_pick: rest[2], opacity_pick: rest[3], hue_pick: rest[4], rotation_pick: rest[5], lifetime_pick: 0.0, start });
+    let at = |name: &str| p_members.field_index(name);
+    let [phase, spread, size_pick, opacity_pick, hue_pick, rotation_pick] =
+      ["phase", "spread", "size_pick", "opacity_pick", "hue_pick", "rotation_pick"].map(at);
+    let start = ["red", "green", "blue", "alpha"].map(at);
+    assert!(
+      start.iter().all(Option::is_some) || start.iter().all(Option::is_none),
+      "a start color is red, green, blue and alpha together, and the table has {:?}",
+      p_members.fields()
+    );
+    let movers = Mover::from_table(p_members);
+    let mut members = Vec::with_capacity(p_members.len());
+    for row in p_members.rows() {
+      let read = |field: Option<usize>, default: f32| field.map_or(default, |field| row[field]);
+      let start = start[0].is_some().then(|| start.map(|channel| row[channel.unwrap()].clamp(0.0, 255.0) as u8));
+      members.push(Member {
+        phase: read(phase, 0.0),
+        spread: read(spread, 0.0),
+        size_pick: read(size_pick, 0.5),
+        opacity_pick: read(opacity_pick, 0.5),
+        hue_pick: read(hue_pick, 0.5),
+        rotation_pick: read(rotation_pick, 0.5),
+        lifetime_pick: 0.0,
+        start,
+      });
     }
     Ensemble {
       motion: p_motion,
@@ -369,9 +461,9 @@ impl Ensemble {
   /// How the ensemble looks `p_progress` (0 to 1) of the way through its life, and the ensembles that start from it as well. The members of a child
   /// come before the member they start from.
   pub fn evaluate(&self, p_progress: f32) -> Frame {
-    let mut frame = Frame::default();
-    self.collect(0..self.members.len(), p_progress, &mut frame);
-    frame
+    let mut gathered = Gathered::default();
+    self.collect(0..self.members.len(), p_progress, &mut gathered);
+    gathered.into_frame()
   }
 
   /// One member at one age, with its opacity scaled by `p_fade`: `(x, y, size, opacity, color, rotation)`.
@@ -406,7 +498,7 @@ impl Ensemble {
   /// Adds the members in `p_range` to `p_frame`, each with the ones that start from it going down first.
   ///
   /// A long run of members is worked out on all the cores at once, each member on its own, and put back together in order.
-  fn collect(&self, p_range: std::ops::Range<usize>, p_progress: f32, p_frame: &mut Frame) {
+  fn collect(&self, p_range: std::ops::Range<usize>, p_progress: f32, p_frame: &mut Gathered) {
     if p_range.len() < PARALLEL_FROM {
       for index in p_range {
         self.collect_one(index, p_progress, p_frame);
@@ -415,10 +507,10 @@ impl Ensemble {
     }
     // In pieces of a few dozen, so each core fills a frame of its own and few have to be put together.
     let starts: Vec<usize> = p_range.clone().step_by(PARALLEL_PIECE).collect();
-    let parts: Vec<Frame> = starts
+    let parts: Vec<Gathered> = starts
       .into_par_iter()
       .map(|start| {
-        let mut part = Frame::default();
+        let mut part = Gathered::default();
         for index in start..(start + PARALLEL_PIECE).min(p_range.end) {
           self.collect_one(index, p_progress, &mut part);
         }
@@ -431,7 +523,7 @@ impl Ensemble {
   }
 
   /// Adds one member to `p_frame`, with the ones that start from it going down first.
-  fn collect_one(&self, index: usize, p_progress: f32, p_frame: &mut Frame) {
+  fn collect_one(&self, index: usize, p_progress: f32, p_frame: &mut Gathered) {
     let options = &self.options;
     let member = &self.members[index];
     let age = match &self.schedule {
@@ -473,7 +565,7 @@ impl Ensemble {
       let length: f32 = samples.windows(2).map(|pair| (pair[1].0[0] - pair[0].0[0]).hypot(pair[1].0[1] - pair[0].0[1])).sum();
       if length >= 0.5 {
         if p_frame.histories.last().is_none_or(|run| run.tag != options.tag) {
-          p_frame.histories.push(HistoryRun { tag: options.tag, values: Vec::new(), lengths: Vec::new() });
+          p_frame.histories.push(HistoryValues { tag: options.tag, values: Vec::new(), lengths: Vec::new() });
         }
         let run = p_frame.histories.last_mut().unwrap();
         for (sample_position, sample_size, sample_opacity, sample_color, _) in &samples {
@@ -484,7 +576,7 @@ impl Ensemble {
     }
 
     if p_frame.poses.last().is_none_or(|run| run.tag != options.tag) {
-      p_frame.poses.push(PoseRun { tag: options.tag, values: Vec::new() });
+      p_frame.poses.push(PoseValues { tag: options.tag, values: Vec::new() });
     }
     let started = self.movers[index].born;
     p_frame.poses.last_mut().unwrap().values.extend([
@@ -508,33 +600,51 @@ impl Ensemble {
 mod tests {
   use super::*;
 
-  /// A member's numbers: it starts at `x`, 10, has no motion of its own, and has no start color.
+  /// The fields of a member of the tests: every field of [`MEMBER_FIELDS`] but the start color.
+  fn member_fields() -> &'static [&'static str] {
+    &MEMBER_FIELDS[..17]
+  }
+
+  /// A member's numbers in the order of [`member_fields`]: it starts at `x`, 10, has no motion of its own, and has no start color.
   fn member(p_x: f32) -> Vec<f32> {
     let mut values = vec![p_x, 10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     values.extend([0.0, 0.0, 0.5, 0.5, 0.5, 0.5]);
-    values.extend([0.0, 0.0, 0.0, 0.0, 0.0]);
     values
   }
 
+  /// Where a field is among the numbers of [`member`].
+  fn field(p_name: &str) -> usize {
+    MEMBER_FIELDS.iter().position(|field| *field == p_name).unwrap()
+  }
+
+  fn table(p_values: &[f32]) -> Table {
+    Table::new(member_fields(), p_values.to_vec())
+  }
+
   fn ensemble(p_values: &[f32], p_options: EnsembleOptions) -> Ensemble {
-    Ensemble::new(Motion::new(), p_values, p_options, 4.0.into(), 0.5.into(), 30.0.into(), 0.0.into())
+    Ensemble::new(Motion::new(), &table(p_values), p_options, 4.0.into(), 0.5.into(), 30.0.into(), 0.0.into())
   }
 
   #[test]
   fn a_member_is_a_pose_of_the_numbers_of_its_life() {
     let frame = ensemble(&member(7.0), EnsembleOptions::default()).evaluate(0.5);
-    assert_eq!(frame.poses, vec![PoseRun { tag: 0, values: vec![7.0, 10.0, 4.0, 0.5, 255.0, 255.0, 255.0, 30.0, 7.0, 10.0, 0.0, 0.0] }]);
+    assert_eq!(frame.poses.len(), 1);
+    assert_eq!(frame.poses[0].tag, 0);
+    assert_eq!(frame.poses[0].poses.fields(), POSE_FIELDS);
+    assert_eq!(frame.poses[0].poses.values(), [7.0, 10.0, 4.0, 0.5, 255.0, 255.0, 255.0, 30.0, 7.0, 10.0, 0.0, 0.0]);
     assert!(frame.histories.is_empty());
   }
 
   #[test]
   fn the_color_is_the_start_color_times_the_color_over_the_life() {
+    // This member has a start color: the table has the four fields of one.
     let mut values = member(0.0);
-    let len = values.len();
-    values[len - 5..].copy_from_slice(&[1.0, 200.0, 100.0, 50.0, 255.0]);
+    values.extend([200.0, 100.0, 50.0, 255.0]);
+    let members = Table::new(&MEMBER_FIELDS, values);
     let half: Vec<f32> = (0..=LIFETIME_STEPS).flat_map(|_| [127.0, 255.0, 0.0, 255.0]).collect();
-    let frame = ensemble(&values, EnsembleOptions::default()).with_lifetime_colors(&half).evaluate(0.5);
-    let pose = &frame.poses[0].values;
+    let started = Ensemble::new(Motion::new(), &members, EnsembleOptions::default(), 4.0.into(), 0.5.into(), 30.0.into(), 0.0.into());
+    let frame = started.with_lifetime_colors(&half).evaluate(0.5);
+    let pose = frame.poses[0].poses.row(0).unwrap();
     assert_eq!(&pose[4..7], &[(200.0 * 127.0 / 255.0f32).floor(), 100.0, 0.0]);
     assert_eq!(pose[3], 0.5);
   }
@@ -545,7 +655,7 @@ mod tests {
     values.extend(member(2.0));
     let schedule = Schedule::new(5.0).with_burst(0.0, 1).with_burst(2.0, 1).with_lifetime(1.0, 1.0);
     let ensemble = ensemble(&values, EnsembleOptions::default()).with_schedule(schedule, &[0.0, 0.0]);
-    let xs = |time: f32| ensemble.evaluate(time).poses.first().map(|run| run.values.iter().step_by(POSE_VALUES).copied().collect::<Vec<_>>());
+    let xs = |time: f32| ensemble.evaluate(time).poses.first().map(|run| run.poses.column("x").unwrap());
     assert_eq!(xs(0.5), Some(vec![1.0]));
     assert_eq!(xs(1.5), None);
     assert_eq!(xs(2.5), Some(vec![2.0]));
@@ -560,12 +670,13 @@ mod tests {
   #[test]
   fn size_and_rotation_follow_the_speed() {
     let mut values = member(0.0);
-    values[4] = 100.0;
+    values[field("speed_x")] = 100.0;
     let response = SpeedResponse::new(0.0, 200.0)
       .with_size(Curve::new([(0.0, 1.0), (255.0, 3.0)]))
       .with_rotation(Curve::new([(0.0, 0.0), (255.0, 90.0)]));
     let moving = ensemble(&values, EnsembleOptions::default()).with_speed_response(response);
-    let pose = &moving.evaluate(0.5).poses[0].values;
+    let frame = moving.evaluate(0.5);
+    let pose = frame.poses[0].poses.row(0).unwrap();
     assert!((pose[2] - 4.0 * 2.0).abs() < 0.05, "half speed, size 4 times 2: {}", pose[2]);
     assert!((pose[7] - (30.0 + 45.0)).abs() < 0.5, "{}", pose[7]);
   }
@@ -576,36 +687,37 @@ mod tests {
     let noisy = ensemble(&member(7.0), EnsembleOptions::default()).with_pose_noise(PoseNoise::new(0.0, 0.0, 20.0, 3)).evaluate(0.5);
     assert_eq!(plain, noisy);
     let wild = ensemble(&member(7.0), EnsembleOptions::default()).with_pose_noise(PoseNoise::new(0.5, 40.0, 20.0, 3)).evaluate(0.5);
-    assert_ne!(plain.poses[0].values[2], wild.poses[0].values[2]);
-    assert_ne!(plain.poses[0].values[7], wild.poses[0].values[7]);
+    assert_ne!(plain.poses[0].poses.get(0, "size"), wild.poses[0].poses.get(0, "size"));
+    assert_ne!(plain.poses[0].poses.get(0, "rotation"), wild.poses[0].poses.get(0, "rotation"));
   }
 
   #[test]
   fn velocity_stretch_turns_a_member_the_way_it_goes_and_lengthens_it() {
     let mut values = member(0.0);
-    values[4] = 30.0;
-    values[5] = 40.0;
-    let pose = &ensemble(&values, EnsembleOptions::default()).with_velocity_stretch(0.02).evaluate(0.5).poses[0].values;
+    values[field("speed_x")] = 30.0;
+    values[field("speed_y")] = 40.0;
+    let frame = ensemble(&values, EnsembleOptions::default()).with_velocity_stretch(0.02).evaluate(0.5);
+    let pose = frame.poses[0].poses.row(0).unwrap();
     assert!((pose[10] - 1.0).abs() < 0.01, "50 pixels a life at 0.02: {}", pose[10]);
     assert!((pose[7] - (30.0 + 53.13)).abs() < 0.1, "{}", pose[7]);
   }
 
   #[test]
   fn frames_play_along_the_life() {
-    let frames = |age: f32| ensemble(&member(0.0), EnsembleOptions::default()).with_frames(4, 1.0).evaluate(age).poses[0].values[11];
+    let frames = |age: f32| ensemble(&member(0.0), EnsembleOptions::default()).with_frames(4, 1.0).evaluate(age).poses[0].poses.get(0, "frame").unwrap();
     assert_eq!([0.1, 0.3, 0.6, 0.9].map(frames), [0.0, 1.0, 2.0, 3.0]);
   }
 
   #[test]
   fn a_looping_member_starts_over_and_one_that_is_not_stops() {
     let mut values = member(0.0);
-    values[MOVER_VALUES] = 0.75;
-    values[MOVER_VALUES + 1] = 0.75;
+    values[field("phase")] = 0.75;
+    values[field("spread")] = 0.75;
     let moving = Motion::new().with_velocity(40.0, 0.0);
-    let make = |options| Ensemble::new(moving.clone(), &values, options, 4.0.into(), 0.5.into(), 0.0.into(), 0.0.into());
+    let make = |options| Ensemble::new(moving.clone(), &table(&values), options, 4.0.into(), 0.5.into(), 0.0.into(), 0.0.into());
     // In a loop the age is 0.25 when the progress is 0.5, and held at the end of the life (1.0) when it is not.
-    let looping = make(EnsembleOptions { looping: true, ..EnsembleOptions::default() }).evaluate(0.5).poses[0].values[0];
-    let held = make(EnsembleOptions::default()).evaluate(0.5).poses[0].values[0];
+    let looping = make(EnsembleOptions { looping: true, ..EnsembleOptions::default() }).evaluate(0.5).poses[0].poses.get(0, "x").unwrap();
+    let held = make(EnsembleOptions::default()).evaluate(0.5).poses[0].poses.get(0, "x").unwrap();
     assert!((looping - 10.0).abs() < 1e-3, "{looping}");
     assert!((held - 40.0).abs() < 1e-3, "{held}");
   }
@@ -616,10 +728,13 @@ mod tests {
     let still = ensemble(&member(0.0), options).evaluate(0.5);
     assert!(still.histories.is_empty(), "a member that does not move leaves no history");
     let moving = Motion::new().with_velocity(40.0, 0.0);
-    let frame = Ensemble::new(moving, &member(0.0), options, 4.0.into(), 0.5.into(), 0.0.into(), 0.0.into()).evaluate(0.5);
+    let frame = Ensemble::new(moving, &table(&member(0.0)), options, 4.0.into(), 0.5.into(), 0.0.into(), 0.0.into()).evaluate(0.5);
     assert_eq!(frame.histories.len(), 1);
-    assert_eq!(frame.histories[0].lengths, vec![25]);
-    assert_eq!(frame.histories[0].values.len(), 25 * HISTORY_POINT_VALUES);
+    let points = &frame.histories[0].points;
+    assert_eq!(points.len(), 25);
+    assert_eq!(points.fields(), HISTORY_FIELDS);
+    // The places of one history all belong to the same trail.
+    assert_eq!(points.column("trail"), Some(vec![0.0; 25]));
   }
 
   #[test]
@@ -628,9 +743,9 @@ mod tests {
     let child = ensemble(&[member(2.0), member(3.0)].concat(), EnsembleOptions { tag: 1, ..EnsembleOptions::default() });
     let both = parent.with_child(0.5, child, &[2]);
     let after = both.evaluate(0.75);
-    let order: Vec<(u32, f32)> = after.poses.iter().map(|run| (run.tag, run.values[0])).collect();
+    let order: Vec<(u32, f32)> = after.poses.iter().map(|run| (run.tag, run.poses.get(0, "x").unwrap())).collect();
     assert_eq!(order, vec![(1, 2.0), (0, 1.0)]);
-    assert_eq!(after.poses[0].values.len(), 2 * POSE_VALUES);
+    assert_eq!(after.poses[0].poses.len(), 2);
     // Before the trigger only the parent is there.
     assert_eq!(both.evaluate(0.25).poses.len(), 1);
   }
@@ -640,17 +755,33 @@ mod tests {
     let values: Vec<f32> = (0..1000).flat_map(|i| member(i as f32)).collect();
     let moving = Motion::new().with_velocity(10.0, 5.0);
     let options = EnsembleOptions { history: 0.3, ..EnsembleOptions::default() };
-    let many = Ensemble::new(moving, &values, options, 4.0.into(), 0.5.into(), 0.0.into(), 0.0.into()).evaluate(0.6);
-    assert_eq!(many.poses[0].values.len(), 1000 * POSE_VALUES);
+    let many = Ensemble::new(moving, &table(&values), options, 4.0.into(), 0.5.into(), 0.0.into(), 0.0.into()).evaluate(0.6);
+    assert_eq!(many.poses[0].poses.len(), 1000);
     // The members come in the order they were given.
-    let xs: Vec<f32> = many.poses[0].values.chunks(POSE_VALUES).map(|pose| pose[8]).collect();
+    let xs = many.poses[0].poses.column("born_x").unwrap();
     assert!(xs.windows(2).all(|pair| pair[0] < pair[1]));
   }
 
   #[test]
-  #[should_panic(expected = "a member is 22 numbers")]
-  fn values_that_are_not_whole_members_panic() {
-    ensemble(&[1.0, 2.0], EnsembleOptions::default());
+  #[should_panic(expected = "need a field \"born_y\"")]
+  fn members_without_a_place_to_start_panic() {
+    let members = Table::new(&["born_x"], vec![1.0, 2.0]);
+    Ensemble::new(Motion::new(), &members, EnsembleOptions::default(), 4.0.into(), 0.5.into(), 0.0.into(), 0.0.into());
+  }
+
+  #[test]
+  #[should_panic(expected = "a start color is red, green, blue and alpha together")]
+  fn a_start_color_that_is_only_part_of_one_panics() {
+    let members = Table::new(&["born_x", "born_y", "red"], vec![1.0, 2.0, 3.0]);
+    Ensemble::new(Motion::new(), &members, EnsembleOptions::default(), 4.0.into(), 0.5.into(), 0.0.into(), 0.0.into());
+  }
+
+  #[test]
+  fn a_table_may_leave_out_what_it_does_not_need_and_have_the_fields_in_any_order() {
+    // Only where each member starts, with the other fields of a member left to their defaults, and a field the ensemble does not read.
+    let members = Table::new(&["unused", "born_y", "born_x"], vec![9.0, 20.0, 5.0]);
+    let frame = Ensemble::new(Motion::new(), &members, EnsembleOptions::default(), 4.0.into(), 0.5.into(), 0.0.into(), 0.0.into()).evaluate(0.5);
+    assert_eq!((frame.poses[0].poses.get(0, "x"), frame.poses[0].poses.get(0, "y")), (Some(5.0), Some(20.0)));
   }
 
   #[test]

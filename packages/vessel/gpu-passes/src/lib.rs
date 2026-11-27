@@ -26,7 +26,7 @@ pub mod target;
 #[cfg(feature = "runtime")]
 pub use context::GpuContext;
 #[cfg(feature = "runtime")]
-pub use present::{PresentOptions, Presenter};
+pub use present::{Backdrop, PresentOptions, Presenter};
 #[cfg(feature = "runtime")]
 pub use renderer::{Frame, LiveRenderer};
 #[cfg(feature = "runtime")]

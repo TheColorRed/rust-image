@@ -1,4 +1,4 @@
-import { clamp, hexToRgb, hsbToRgb, readableOn, rgbToHex, rgbToHsb, type Hsb, type Rgb } from '@/src/lib/color/color-math';
+import { hexToRgb, hsbToRgb, readableOn, rgbToHex, rgbToHsb, type Hsb, type Rgb } from '@/src/lib/color/color-math';
 import { DEFAULT_SWATCHES } from '@/src/lib/color/color-swatches';
 import { COLOR_SURFACE_RING, COLOR_SURFACE_SHADOW } from '@/src/lib/color/surface-colors';
 import { useOwning } from '@/src/lib/native/native-handles';
@@ -10,6 +10,7 @@ import { VesselView } from '@vessel/react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, PixelRatio, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { KeyboardScrollView, RevealInput } from '@/src/components/keyboard-scroll';
+import { clamp } from '@/src/lib/utils/clamp';
 
 /** The width of the bar that picks which color it is, and the room between it and the square. */
 const HUE_BAR_WIDTH = 56;
@@ -90,7 +91,7 @@ export function NumberBox({
 
 /**
  * The color picker: a square to drag a finger over for how colorful and how bright, a bar for which color, the color it makes beside the one it
- * started as, named colors for the common choices, and boxes to type a color exactly. It is shown by `ColorPickerHost` when something asks with
+ * started as, named colors for the common choices, and boxes to type a color exactly. It is shown by `PickerHost` when something asks with
  * `pickColor`, and answers with the color on OK or nothing on Cancel.
  */
 export function ColorPickerDialog({ request, onDone }: { request: ColorPickerRequest; onDone: (result: ColorPickerResult | null) => void }) {

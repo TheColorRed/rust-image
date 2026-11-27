@@ -23,6 +23,20 @@ Abra is not just the engine of the desktop and mobile apps. It is a standalone l
 - A feature may exist in the library for standalone users even when the apps do not use it, or the app may ship its own version (for example as a plugin). Both should share the generic pieces that live in abra. Example: a particle system can be a Rust effect for CLI users while the app runs its own as a plugin, and both draw through the same generic sprite renderer in abra.
 - Do not assume a GPU, a screen or a main thread. Anything GPU-accelerated needs a CPU path that gives the same result.
 
+## Abra Plugins Are Not Alakazam Plugins
+
+Two different things are called "plugin" in this repository. They are not the same, and neither is a version of the other.
+
+- **Abra plugins** are Rust crates in `/packages/abra/plugins/*` (`collage`, `word-cloud`, `lighting`, `particle-system`). They are library add-ons for standalone, CLI-type tools: batch jobs, servers, scripts and examples that call them from plain Rust (`effect.apply(&mut image)`). They are built on Abra's core crates, compiled in, and have no `plugin.yml`.
+- **Alakazam plugins** are the plugins of the application: folders with a `plugin.yml` under `/apps/alakazam/{desktop,mobile}/plugins/*`, written in TypeScript and loaded at runtime by the Alakazam app. They use the app's `@alakazam/sdk` and the core bindings (`@abra/core/*`).
+
+Rules that follow from this:
+
+- **Abra plugins are not exported through uniffi** (or any other binding). The bindings expose Abra's core crates only. An Alakazam plugin that needs behavior an Abra plugin has does not call it. It composes the same core operations itself, in its own code. The generic pieces they share live in core, not in an Abra plugin.
+- An Alakazam plugin never depends on an Abra plugin crate, and an Abra plugin never depends on the app or its SDK.
+- Do not add a crate from `/packages/abra/plugins` to the bindings' dependencies. (The bindings crate still links `collage` and `particle-system` from before this rule; treat that as legacy to remove, not a pattern to copy.)
+- Do not add a combination of core operations to Abra to make an Alakazam plugin shorter (see [reuse first](./references/reuse-first.md)). The plugin composes them.
+
 The Abra library is located in the `/abra` directory of the repository. It is broken down into several modules, each responsible for different aspects of image manipulation and processing.
 
 ## Reuse First (Read Before Writing Code)
@@ -61,8 +75,8 @@ The root crate of the Abra library is located in the root of the workspace. It i
 - `/packages/vessel/vessel`: The standalone view engine, package `vessel` (no abra dependency, so it can be published on its own). `Engine` runs `View`s on its own thread and decides when to draw them; each view shows a `MediaSource` (a canvas, a video, a camera, a game...). It uses `pub-sub`.
 - `/packages/vessel/gpu-passes`: Compute shader passes over RGBA pixels (`GpuPass`, `GpuAux`, `GpuSession`) and, with its `runtime` feature, the wgpu runtime that runs them (`GpuContext`, `LiveRenderer`, `Presenter`). No abra dependency. Abra supplies passes as data; it never runs the GPU itself.
 - `/packages/vessel/surface`: Surfaces that frames are drawn on, looked up by id (`Surface` trait; a native Android window is the first kind). No abra dependency.
-- Runtime plugins (`/packages/react-native/alakazam/src/plugins`, part of the Alakazam app, not of Abra): plugins. A plugin is a folder with a `plugin.yml` that adds AI models, pipelines or scripts, found by `PluginRegistry::scan` and asked for by capability, so an app gains one by adding a folder. See `apps/docs/public/plugins`. `/packages/ai/object-removal/plugins` holds two real ones (MI-GAN, LaMa).
-- `/packages/abra/plugins`: Rust library add-ons that an app links in (`collage`, `word-cloud`). They are not runtime plugins.
+- Alakazam plugins (the application's plugins; their runtime is `/packages/react-native/alakazam/src/plugins`, part of the Alakazam app, not of Abra): a folder with a `plugin.yml` that adds AI models, pipelines or scripts, found by `PluginRegistry::scan` and asked for by capability, so an app gains one by adding a folder. See `apps/docs/public/plugins`. `/packages/ai/object-removal/plugins` holds two real ones (MI-GAN, LaMa).
+- `/packages/abra/plugins`: Abra plugins, Rust library add-ons for CLI-type tools (`collage`, `word-cloud`, `lighting`, `particle-system`). They are not Alakazam plugins, they are not runtime plugins, and they are not exported through uniffi. See [Abra Plugins Are Not Alakazam Plugins](#abra-plugins-are-not-alakazam-plugins).
 
 ## Images That Wait, and Parts of Images
 

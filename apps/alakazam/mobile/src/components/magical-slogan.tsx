@@ -3,13 +3,14 @@ import { useTheme } from '@/src/lib/ui/theme';
 import { useEffect, useMemo, useState } from 'react';
 import { Animated, Easing, Text, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Path, Stop, Text as SvgText } from 'react-native-svg';
+import { clamp } from '@/src/lib/utils/clamp';
 
 /** Renders the shared slogan in a bright, multicolor spell-like gradient with a few star glints. */
 export function MagicalSlogan({ fontSize = 24, subText }: { fontSize?: number; subText?: string }) {
   const [width, setWidth] = useState(0);
   const [textWidth, setTextWidth] = useState(0);
   const { colors } = useTheme();
-  const scale = width > 0 && textWidth > 0 ? Math.min(1, Math.max(0.1, (width - 16) / textWidth)) : 1;
+  const scale = width > 0 && textWidth > 0 ? clamp((width - 16) / textWidth, 0.1, 1) : 1;
   const fittedFontSize = fontSize * scale;
   const height = fittedFontSize * 1.7;
   const onLayout = (event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width);

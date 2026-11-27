@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use abra::abra_core::PointF;
 use abra_ai_core::{
-  AiError, AiModel as Model, AiOutput as Output, Bounds, ControlParams, DepthMap as Depths, ImageAi,
+  AiError, AiModel as Model, AiOutput as Output, Bounds, ControlParams, DepthMap as Depths, Embedding as Meaning, ImageAi,
   ImageAiWithControl, ImageModel as ImgModel, Instance as FoundInstance, LabelMap as Labels, Landmark, Landmarks,
   ReportsProgress,
 };
@@ -155,6 +155,32 @@ pub enum AiOutputKind {
   Image,
   /// How near each pixel is, from a depth model.
   Depth,
+  /// What a text means, as numbers, from a text model run with `run_text`.
+  Embedding,
+}
+
+/// What a text means, as numbers, from a text model. `similarity` says how alike two are.
+#[derive(uniffi::Object)]
+pub struct Embedding(Meaning);
+
+#[uniffi::export]
+impl Embedding {
+  /// An embedding from its numbers, such as one saved earlier.
+  #[uniffi::constructor]
+  pub fn new(values: Vec<f32>) -> Self {
+    Self(Meaning::new(values))
+  }
+
+  /// The numbers.
+  pub fn values(&self) -> Vec<f32> {
+    self.0.values().to_vec()
+  }
+
+  /// How alike two embeddings are: `1` for the same meaning, near `0` for unrelated ones. Only embeddings from the same model compare;
+  /// ones of different sizes give `0`.
+  pub fn similarity(&self, other: Arc<Embedding>) -> f32 {
+    self.0.similarity(&other.0)
+  }
 }
 
 /// One thing the model found: what it is, where, how sure the model is, and its soft silhouette.
@@ -315,6 +341,7 @@ impl AiOutput {
       Output::Landmarks(_) => AiOutputKind::Landmarks,
       Output::Image(_) => AiOutputKind::Image,
       Output::Depth(_) => AiOutputKind::Depth,
+      Output::Embedding(_) => AiOutputKind::Embedding,
     }
   }
 
@@ -358,6 +385,14 @@ impl AiOutput {
     }
   }
 
+  /// What the text means, when the kind is `Embedding`.
+  pub fn embedding(&self) -> Result<Arc<Embedding>, AiError> {
+    match &self.0 {
+      Output::Embedding(embedding) => Ok(Arc::new(Embedding(embedding.clone()))),
+      _ => Err(self.wrong_kind("an embedding")),
+    }
+  }
+
   /// The points, when the kind is `Landmarks`.
   pub fn landmarks(&self) -> Result<Landmarks, AiError> {
     match &self.0 {
@@ -397,6 +432,11 @@ impl AiModel {
     Ok(Arc::new(AiOutput(self.0.run_guided(&image.core(), Some(&guide.core()), &|_| {})?)))
   }
 
+  /// Native-only text inference. Mobile callers use a worker.
+  pub fn run_text_native(&self, text: &str) -> Result<Arc<AiOutput>, AiError> {
+    Ok(Arc::new(AiOutput(self.0.run_text(text)?)))
+  }
+
   /// Native-only listener wrapper. Do not expose its synchronous `process` to JavaScript.
   pub fn on(self: Arc<Self>, listener: Arc<dyn ProgressListener>) -> Arc<AiListening> {
     Arc::new(AiListening { model: self, listener })
@@ -425,6 +465,11 @@ impl AiModel {
   /// Runs guided inference on UniFFI's asynchronous Rust executor.
   pub async fn run_guided(self: Arc<Self>, image: Arc<Image>, guide: Arc<Mask>) -> Result<Arc<AiOutput>, AiError> {
     on_worker(move || self.run_guided_native(image, guide)).await?
+  }
+
+  /// Runs a model that reads text (`decoder: embedding`) on UniFFI's asynchronous Rust executor. It gives an `Embedding`.
+  pub async fn run_text(self: Arc<Self>, text: String) -> Result<Arc<AiOutput>, AiError> {
+    on_worker(move || self.run_text_native(&text)).await?
   }
 
   /// The name of the model.
@@ -652,12 +697,31 @@ mod tests {
         AiOutputKind::Landmarks => assert_eq!(output.landmarks().unwrap().landmarks.len(), 478),
         AiOutputKind::Image => unreachable!("none of these models answers with a picture"),
         AiOutputKind::Depth => unreachable!("none of these models answers with a depth map"),
+        AiOutputKind::Embedding => unreachable!("none of these models reads text"),
       }
       assert!(
         output.landmarks().is_err() || kind == AiOutputKind::Landmarks,
         "{folder}: asking for the wrong kind fails"
       );
     }
+  }
+
+  #[test]
+  fn a_text_model_gives_an_embedding_that_compares_through_the_bridge() {
+    let Some(path) = bundled("text-embedding", "plugins/ai-bge-small-en/bge_small_en_v1_5.onnx") else { return };
+    let model = AiModel::load_native(path).unwrap();
+    let embed = |text: &str| {
+      let output = model.run_text_native(text).unwrap();
+      assert_eq!(output.kind(), AiOutputKind::Embedding);
+      assert!(output.mask().is_err(), "asking for the wrong kind fails");
+      output.embedding().unwrap()
+    };
+    let remove = embed("remove the person");
+    assert_eq!(remove.values().len(), 384);
+    assert!(remove.similarity(embed("erase the man behind her")) > remove.similarity(embed("make her lips red")));
+    let saved = Arc::new(Embedding::new(remove.values()));
+    assert!((remove.similarity(saved) - 1.0).abs() < 1e-4, "an embedding made from saved numbers is the same");
+    assert!(model.run_native(photo(8)).is_err(), "a text model refuses a picture");
   }
 
   struct Recorder(std::sync::Mutex<Vec<f32>>);

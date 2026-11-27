@@ -10,6 +10,8 @@ export type AiModelListing = {
   description: string;
   /** `false` keeps the model out of the list until it is downloaded. */
   enabled: boolean;
+  /** The catalog makes its plugin required: the app installs it on every device and it cannot be deleted (see `required-models`). */
+  required: boolean;
   /** What the model finds (`people`, `face`, `edges`...), from the catalog's `categories.subject`. */
   subjects: string[];
   /** What the model gives back and how it works (`mask`, `instances`, `labels`, `landmarks`, `guided`...), from `categories.kind`. */

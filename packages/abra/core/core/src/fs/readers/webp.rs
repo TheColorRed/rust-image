@@ -7,12 +7,14 @@ use std::io::BufReader;
 
 /// Reads a WebP file and returns the image data
 pub fn read_webp(p_file: impl Into<String>) -> Result<Image, String> {
-  let file_path = p_file.into();
-  let p_file = File::open(&file_path).map_err(|e| format!("Failed to open file: {}", e))?;
+  let p_file = File::open(p_file.into()).map_err(|e| format!("Failed to open file: {}", e))?;
   // Larger buffer for better IO performance
-  let reader = BufReader::with_capacity(1 << 20, p_file); // 1 MiB
+  decode_webp(BufReader::with_capacity(1 << 20, p_file)) // 1 MiB
+}
 
-  let mut decoder = webp::WebPDecoder::new(reader).map_err(|e| format!("Failed to create WebP decoder: {:?}", e))?;
+/// Decodes WebP data from any reader (a file, or bytes held in memory).
+pub fn decode_webp(p_reader: impl std::io::BufRead + std::io::Seek) -> Result<Image, String> {
+  let mut decoder = webp::WebPDecoder::new(p_reader).map_err(|e| format!("Failed to create WebP decoder: {:?}", e))?;
 
   // Set a very high memory limit (1 GiB) to allow large images
   decoder.set_memory_limit(1024 * 1024 * 1024);

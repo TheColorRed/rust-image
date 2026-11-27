@@ -16,7 +16,7 @@
 use std::ops::{Add, Div, Mul, Sub};
 use std::sync::{Arc, RwLock};
 
-use abra::abra_core::{self, Channel, Channels, ImageExt, Rect, Resolution, Size, WriterOptions, transform};
+use abra::abra_core::{self, Channel, Channels, ImageExt, ImageFormat, Rect, Resolution, Size, WriterOptions, transform};
 
 use crate::{Area, Color};
 
@@ -52,6 +52,18 @@ pub struct Resolution {
 pub struct Size {
   pub width: f32,
   pub height: f32,
+}
+
+// The formats an image can be read from and written in.
+#[uniffi::remote(Enum)]
+pub enum ImageFormat {
+  Png,
+  Jpeg,
+  Gif,
+  Webp,
+  Avif,
+  Svg,
+  Base64,
 }
 
 // Options for saving an image.
@@ -112,6 +124,31 @@ impl Image {
   /// Writes the image to a file; the extension chooses the format.
   pub fn write(&self, file: String, options: Option<WriterOptions>) {
     self.0.read().unwrap().write(file, options).unwrap_or_else(|message| panic!("{message}"));
+  }
+
+  /// Reads an image from base64 text (plain or a `data:` URI), the library's `read_base64`. The format is found from the
+  /// decoded bytes.
+  #[uniffi::constructor]
+  pub fn read_base64(data: String) -> Self {
+    Self::from_core(abra_core::read_base64(&data).unwrap_or_else(|message| panic!("{message}")))
+  }
+
+  /// `read_base64` on another thread, so the app keeps running while the image is decoded. Fails as `read_base64` does.
+  #[uniffi::constructor]
+  pub async fn read_base64_async(data: String) -> Self {
+    Self::from_core(abra_core::read_base64_async(data).await.unwrap_or_else(|message| panic!("{message}")))
+  }
+
+  /// The image encoded in `format` as base64 text, the library's `write_base64`.
+  pub fn write_base64(&self, format: ImageFormat, options: Option<WriterOptions>) -> String {
+    abra_core::write_base64(&self.0.read().unwrap(), format, options).unwrap_or_else(|message| panic!("{message}"))
+  }
+
+  /// `write_base64` on another thread, so the app keeps running while the image is encoded. Fails as `write_base64` does.
+  pub async fn write_base64_async(&self, format: ImageFormat, options: Option<WriterOptions>) -> String {
+    // A copy (which shares the pixels) so no lock is held while waiting.
+    let image = self.core();
+    abra_core::write_base64_async(&image, format, options).await.unwrap_or_else(|message| panic!("{message}"))
   }
 
   /// The width in pixels.
@@ -401,6 +438,16 @@ mod tests {
     let back = Image::read(path.to_string_lossy().into_owned());
     assert_eq!(back.get_pixel(1, 1), Some(vec![10, 20, 30, 255]));
     std::fs::remove_file(path).ok();
+  }
+
+  #[test]
+  fn an_image_is_written_as_base64_and_read_back() {
+    let image = Image::new_from_color(2, 2, color(10, 20, 30, 255));
+    let text = image.write_base64(ImageFormat::Png, None);
+    assert_eq!(Image::read_base64(text.clone()).get_pixel(1, 1), Some(vec![10, 20, 30, 255]));
+    assert_eq!(futures::executor::block_on(image.write_base64_async(ImageFormat::Png, None)), text);
+    let back = futures::executor::block_on(Image::read_base64_async(text));
+    assert_eq!(back.get_pixel(0, 0), Some(vec![10, 20, 30, 255]));
   }
 
   #[test]

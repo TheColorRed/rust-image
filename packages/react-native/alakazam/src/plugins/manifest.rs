@@ -101,6 +101,8 @@ pub struct ControlContribution {
   pub path: String,
   /// The control's script, relative to the plugin's folder. Its default export is a function that returns the control.
   pub entry: String,
+  /// Ways a person might ask for the control in their own words, such as `remove the person`, so the app can find it from what they type.
+  pub examples: Vec<String>,
 }
 
 /// A file of a plugin that is downloaded to install it, and the SHA-256 it must have.
@@ -603,10 +605,13 @@ impl PluginManifest {
             "{place} has the control `{path}` under `root: {root}` more than once"
           )));
         }
+        let examples = texts(node, "examples")
+          .map_err(|error| PluginError::invalid_manifest(format!("The control `{path}` under `root: {root}`: {error}")))?;
         controls.push(ControlContribution {
           root: root.clone(),
           path,
           entry,
+          examples,
         });
       }
     }

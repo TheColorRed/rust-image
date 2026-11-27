@@ -5,6 +5,7 @@ export const cyanotypeControl = {
   kind: 'slider',
   key: 'action-cyanotype',
   label: 'Cyanotype',
+  examples: ['cyanotype', 'blueprint look', 'blue and white old print', 'blue photo'],
   min: 0,
   max: 1,
   step: 0.01,

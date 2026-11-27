@@ -23,7 +23,7 @@ export interface CardProps {
   style?: StyleProp<ViewStyle>;
 }
 
-export function CardContent({ children }: { children?: ReactNode }) {
+function CardContent({ children }: { children?: ReactNode }) {
   const styles = useMemo(
     () =>
       StyleSheet.create({

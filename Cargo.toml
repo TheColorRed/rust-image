@@ -9,6 +9,7 @@ members = [
   "packages/ai/find-person",
   "packages/ai/matting",
   "packages/ai/object-removal",
+  "packages/ai/text-embedding",
   "packages/ai/trimap-matting",
   "packages/ai/face-landmarks",
   "packages/ai/face-parsing",
@@ -117,6 +118,7 @@ abra-body-segmentation = { path = "./packages/ai/body-segmentation" }
 abra-find-person = { path = "./packages/ai/find-person" }
 abra-matting = { path = "./packages/ai/matting" }
 abra-object-removal = { path = "./packages/ai/object-removal" }
+abra-text-embedding = { path = "./packages/ai/text-embedding" }
 abra-trimap-matting = { path = "./packages/ai/trimap-matting" }
 abra-face-landmarks = { path = "./packages/ai/face-landmarks" }
 abra-face-parsing = { path = "./packages/ai/face-parsing" }

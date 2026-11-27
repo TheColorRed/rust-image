@@ -1,6 +1,6 @@
 {
   "name": "@alakazam/sdk",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Build Alakazam plugins and create installable plugin packages",
   "type": "module",
   "bin": "./cli.mjs",

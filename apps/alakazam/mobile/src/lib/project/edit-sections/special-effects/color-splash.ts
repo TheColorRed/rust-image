@@ -8,6 +8,7 @@ export const colorSplashControl = {
   kind: 'slider',
   key: 'action-color-splash',
   label: 'Color Splash',
+  examples: ['color splash', 'keep one color and make the rest black and white', 'only the red stays in color', 'selective color', 'everything gray except one thing', 'only one thing in color', 'turn the rest of the photo black and white and keep one thing in color', 'keep her dress in color and the rest black and white', 'everything gray except the person in the middle'],
   display: 'tabulated',
   sliderLabel: ['Color 1', 'Color 2', 'Color 3', 'Range', 'Contrast'],
   pillFormat: [undefined, undefined, undefined, 'plain', 'plain'],

@@ -6,6 +6,7 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { InspectorRow } from './inspector-row';
+import { clamp } from '@/src/lib/utils/clamp';
 
 const HEIGHT = 44;
 const SAMPLES = 40;
@@ -45,7 +46,7 @@ export const InspectorCurve = memo(function InspectorCurve({
     const span = max > min ? max - min : 1;
     return curveSamples(curve, SAMPLES)
       .map((sample, at) => {
-        const height = Math.min(Math.max((sample - min) / span, 0), 1);
+        const height = clamp((sample - min) / span, 0, 1);
         return `${at === 0 ? 'M' : 'L'}${((at / SAMPLES) * VIEW_WIDTH).toFixed(1)},${(HEIGHT - 4 - height * (HEIGHT - 8)).toFixed(1)}`;
       })
       .join(' ');

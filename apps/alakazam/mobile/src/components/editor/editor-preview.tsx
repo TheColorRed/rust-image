@@ -38,7 +38,7 @@ import {
   trackPreviewTransform,
 } from '@/src/state/gestures';
 import { liveSurface$, previewSize$, previewSourceImage, showingCheckpoint } from '@/src/state/preview';
-import { busy$, currentImage, currentImage$, editBaseImage, editBaseImage$, loadError$ } from '@/src/state/session';
+import { busy$, currentImage, currentImage$, editBaseImage, editBaseImage$, sessionPhase$ } from '@/src/state/session';
 import { personOutlinesVisible$, personSelection, personSelection$ } from '@/src/state/person-selection';
 import { Gizmos } from '@alakazam/mobile';
 import { editorGizmos, editorGizmos$ } from '@/src/state/gizmos';
@@ -61,7 +61,8 @@ export function EditorPreview() {
   const liveView = useSyncObservable(editorPreview.view, null);
   const box = useObservable(previewBox$, null);
   const gizmos = useObservable(editorGizmos$, null);
-  const loadError = useObservable(loadError$, null);
+  const phase = useObservable(sessionPhase$, { kind: 'closed' });
+  const loadError = phase.kind === 'failed' ? phase.message : null;
   const busy = useObservable(busy$, false);
   const blemishFocused = useObservable(isBlemishToolFocused$, false);
   const drawingArea = useObservable(areaDrawKey$, null);

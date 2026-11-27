@@ -17,6 +17,7 @@ import {
 import { addPluginProject, projects, updateProject } from '@/src/state/projects';
 import type { CanvasLike } from '@abra/core/canvas';
 import { combineLatest, debounceTime, startWith } from 'rxjs';
+import { warn } from '@/src/lib/log';
 
 /** The project the open workspace saves into. Empty until the user first picks a picture, so a workspace that is only looked at leaves nothing behind. */
 export type PluginProjectRef = { current: Project | undefined };
@@ -142,7 +143,7 @@ export function autosavePluginProject(
         image.write(toLocalPath(`${project.dir}/${name}`), { quality: RESULT_QUALITY });
         resultFile = name;
       } catch (error) {
-        console.warn('Could not save the plugin project picture:', error);
+        warn('plugins', 'Could not save the plugin project picture:', error);
       } finally {
         release(image);
       }
@@ -172,7 +173,7 @@ export function autosavePluginProject(
     .pipe(debounceTime(SAVE_DELAY_MS))
     .subscribe(([items, picked, kept]) => {
       const [canvas, count] = [pluginEditorCanvas.value, drawn];
-      queue = queue.then(() => save(items, picked, kept, canvas, count)).catch(error => console.warn('Could not save the plugin project:', error));
+      queue = queue.then(() => save(items, picked, kept, canvas, count)).catch(error => warn('plugins', 'Could not save the plugin project:', error));
     });
 
   return () => {
@@ -186,6 +187,6 @@ export function autosavePluginProject(
       pluginEditorCanvas.value,
       drawn,
     ];
-    void queue.then(() => save(items, picked, kept, canvas, count)).catch(error => console.warn('Could not save the plugin project:', error));
+    void queue.then(() => save(items, picked, kept, canvas, count)).catch(error => warn('plugins', 'Could not save the plugin project:', error));
   };
 }

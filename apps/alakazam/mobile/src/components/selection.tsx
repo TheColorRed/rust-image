@@ -138,7 +138,7 @@ export function SelectionBar({
 export const SELECTION_BAR_CLEARANCE = 88;
 
 /** Dims a selected thumbnail and marks it with a check. Place it inside the thumbnail's `Pressable`. */
-export function SelectedOverlay() {
+function SelectedOverlay() {
   const { colors } = useTheme();
   return (
     <View

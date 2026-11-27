@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { PanResponder, StyleSheet, View } from 'react-native';
-import { previewBox, previewDrawing } from '@/src/state/gestures';
+import { claimPreviewFingers } from '@/src/state/gestures';
 import { pluginTouch } from '@/src/state/plugin-touch';
 
 /**
@@ -8,10 +8,7 @@ import { pluginTouch } from '@/src/state/plugin-touch';
  * mount it only while a plugin listens. A second finger goes to the preview, so the photo can still be pinched and panned.
  */
 export function PluginTouchOverlay() {
-  useEffect(() => {
-    previewDrawing.next(true);
-    return () => previewDrawing.next(false);
-  }, []);
+  useEffect(() => claimPreviewFingers('plugin'), []);
 
   const responder = useMemo(() => {
     // Where this layer is on the screen, taken from the first touch, which lands on the layer itself.

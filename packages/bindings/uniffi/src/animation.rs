@@ -1,33 +1,33 @@
-//! Where many things are at a moment of their life (`animation`): `Motion`, `Movers`, `Impulse` and `Schedule`. A tuple of the library is an array here, and a list of
+//! Where many things are at a moment of their life (`animation`): `Motion`, `Movers`, `Impulse`, `Schedule` and `Ensemble`. A tuple of the library is an array here, and a list of
 //! the wrong length panics. `usize` is a `u32`.
 //!
 //! What is not exported, and why:
-//! - `Mover` and `MoverPicks` are plain data; a list of movers is one flat list of numbers (11 for each) in `Movers::new`, so thousands of them
-//!   are made in one call and not as an object each.
-//! - `Ensemble` and its `Frame` are not exported: they work out the numbers a part of the bindings turns into something (`Swarm` of the particle
-//!   system), so thousands of them never cross as numbers.
+//! - `Mover` and `MoverPicks` are plain data; a list of movers is a `Table` in `Movers::new`, so thousands of them are made in one call and not as an
+//!   object each.
+//! - `Ensemble::evaluate` makes its `Frame` of `Table`s, which stay in the library: the poses are drawn with `Sprites::add_sprites` and the
+//!   histories with `Sprites::add_trails`, as they are, so thousands of members never cross as numbers.
 //! - `Motion::at` (one mover) is not exported; across a language boundary a call for each is what `Motion::at_many` is for.
 
 use std::sync::Arc;
 
 use abra::animation::prelude as animation;
 
-use crate::Curve;
 use crate::sprites::CurveRange;
+use crate::{Curve, Table};
+pub use abra::animation::prelude::EnsembleOptions;
 
-/// Many things that move, made once from a flat list of numbers and kept, so a frame only has to say how old they are. 11 numbers for each: where
-/// it is born (`x`, `y`), the point it turns around and moves away from (`x`, `y`), its start speed (`x`, `y`), then its picks, from 0 to 1, for the
-/// velocity in x, the velocity in y, the orbital turn, the radial push and the noise.
+/// Many things that move, made once from a `Table` and kept, so a frame only has to say how old they are. The fields are `born_x` and `born_y` (which
+/// every table has: where it is born), and `center_x`, `center_y` (the point it turns around and moves away from), `speed_x`, `speed_y` (its start speed),
+/// `velocity_x_pick`, `velocity_y_pick`, `orbital_pick`, `radial_pick` and `noise_pick` (what it picked, from 0 to 1) when it has them.
 #[derive(Clone, Debug, uniffi::Object)]
 pub struct Movers(Vec<animation::Mover>);
 
 #[uniffi::export]
 impl Movers {
-  /// Movers from a list that is a whole number of them (11 numbers each); any other length panics.
+  /// Movers from a table, a row for each. A table without `born_x` or `born_y` panics.
   #[uniffi::constructor]
-  pub fn new(values: Vec<f32>) -> Self {
-    assert!(values.len() % animation::MOVER_VALUES == 0, "a mover is {} numbers", animation::MOVER_VALUES);
-    Self(values.chunks_exact(animation::MOVER_VALUES).map(animation::Mover::from_values).collect())
+  pub fn new(movers: Arc<Table>) -> Self {
+    Self(animation::Mover::from_table(&movers.core()))
   }
 
   /// How many movers there are.
@@ -283,5 +283,116 @@ impl PoseNoise {
   #[uniffi::constructor]
   pub fn new(size: f32, rotation: f32, swirl: f32, seed: u64) -> Self {
     Self(animation::PoseNoise::new(size, rotation, swirl, seed))
+  }
+}
+
+/// How an ensemble is played, besides where its members are.
+#[uniffi::remote(Record)]
+pub struct EnsembleOptions {
+  /// Whether the progress goes round and round, so members go on being made.
+  pub looping: bool,
+  /// How far back along its path a member's history reaches, as a share of its life. 0 for none.
+  pub history: f32,
+  /// How much the history fades toward its start: 1 fades to nothing, 0 does not fade.
+  pub history_fade: f32,
+  /// A whole number that comes back on every run of the frame, so a caller can tell where each came from.
+  pub tag: u32,
+}
+
+/// A run of poses, from members that have the same tag: a `Table` with the fields `x`, `y`, `size`, `opacity`, `red`, `green`, `blue`, `rotation`,
+/// `born_x`, `born_y`, `stretch` and `frame`, named as `Sprites::add_sprites` reads them.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct PoseRun {
+  pub tag: u32,
+  pub poses: Arc<Table>,
+}
+
+/// A run of histories, from members that have the same tag: a `Table` with the fields `x`, `y`, `size`, `opacity`, `red`, `green`, `blue` and `trail`,
+/// named as `Sprites::add_trails` reads them.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct HistoryRun {
+  pub tag: u32,
+  pub points: Arc<Table>,
+}
+
+/// What an ensemble makes at a moment: its members in the order they come, and the histories of the ones that have moved.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct Frame {
+  pub poses: Vec<PoseRun>,
+  pub histories: Vec<HistoryRun>,
+}
+
+/// Many things that live and end together: where each starts, what it picked at random, and how its size, opacity, rotation, hue and color follow its
+/// life. `evaluate` says how every one of them looks at a moment, in one call, as tables. Nothing here draws or knows what the members are.
+#[derive(Clone, Debug, uniffi::Object)]
+pub struct Ensemble(animation::Ensemble);
+
+#[uniffi::export]
+impl Ensemble {
+  /// An ensemble of the members in a `Table` (the fields are `born_x` and `born_y`, which every table has, and `center_x`, `center_y`, `speed_x`,
+  /// `speed_y`, `velocity_x_pick`, `velocity_y_pick`, `orbital_pick`, `radial_pick`, `noise_pick`, `phase`, `spread`, `size_pick`, `opacity_pick`,
+  /// `hue_pick`, `rotation_pick`, and the four of a start color, `red`, `green`, `blue` and `alpha`, which come together or not at all), that move
+  /// as `motion` says. The size, opacity, rotation and hue are ranges of the life, read with each member's pick. A table without `born_x` or
+  /// `born_y`, or with part of a start color, panics.
+  #[uniffi::constructor]
+  pub fn new(
+    motion: Arc<Motion>, members: Arc<Table>, options: EnsembleOptions, size: Arc<CurveRange>, opacity: Arc<CurveRange>, rotation: Arc<CurveRange>,
+    hue: Arc<CurveRange>,
+  ) -> Self {
+    Self(animation::Ensemble::new(motion.core(), &members.core(), options, size.core(), opacity.core(), rotation.core(), hue.core()))
+  }
+
+  /// Makes the look of the members follow how fast they are going.
+  pub fn with_speed_response(&self, response: Arc<SpeedResponse>) -> Arc<Ensemble> {
+    Arc::new(Ensemble(self.0.clone().with_speed_response(response.core())))
+  }
+
+  /// Stretches each member along the way it goes, and turns it that way: it is `1 + speed * scale` times as long, with the speed in pixels over a
+  /// whole life.
+  pub fn with_velocity_stretch(&self, scale: f32) -> Arc<Ensemble> {
+    Arc::new(Ensemble(self.0.clone().with_velocity_stretch(scale)))
+  }
+
+  /// Plays `count` frames along each member's life, `cycles` times (1 plays them once). Each pose says which frame it is.
+  pub fn with_frames(&self, count: u32, cycles: f32) -> Arc<Ensemble> {
+    Arc::new(Ensemble(self.0.clone().with_frames(count, cycles)))
+  }
+
+  /// Noise that changes the size and the rotation of the members, read where each is.
+  pub fn with_pose_noise(&self, noise: Arc<PoseNoise>) -> Arc<Ensemble> {
+    Arc::new(Ensemble(self.0.clone().with_pose_noise(noise.core())))
+  }
+
+  /// Makes the members last over time: member `i` is thing `i` of the schedule, lasting a time picked with `lifetime_picks[i]` (0 to 1). From then on
+  /// `evaluate` takes the time in seconds. Fewer members or picks than the schedule makes panics.
+  pub fn with_schedule(&self, schedule: Arc<Schedule>, lifetime_picks: Vec<f32>) -> Arc<Ensemble> {
+    Arc::new(Ensemble(self.0.clone().with_schedule(schedule.core(), &lifetime_picks)))
+  }
+
+  /// The color the members are multiplied by over a life: 257 colors of four numbers each (`red`, `green`, `blue`, `alpha`, 0 to 255) from the start
+  /// to the end. Any other length panics.
+  pub fn with_lifetime_colors(&self, colors: Vec<f32>) -> Arc<Ensemble> {
+    Arc::new(Ensemble(self.0.clone().with_lifetime_colors(&colors)))
+  }
+
+  /// An ensemble that starts from the members of this one once each is `trigger` (0 to 1) of the way through its life. `counts` says how many members
+  /// of `child` belong to each member of this ensemble, in order. A count missing, or counts that do not add up to the members of the child, panic.
+  pub fn with_child(&self, trigger: f32, child: Arc<Ensemble>, counts: Vec<u32>) -> Arc<Ensemble> {
+    Arc::new(Ensemble(self.0.clone().with_child(trigger, child.0.clone(), &counts)))
+  }
+
+  /// How many members there are, not counting the ones that start from them.
+  pub fn len(&self) -> u32 {
+    self.0.len() as u32
+  }
+
+  /// How the ensemble looks `progress` (0 to 1) of the way through its life, or at that many seconds when it has a schedule, and the ensembles that
+  /// start from it as well. The members of a child come before the member they start from.
+  pub fn evaluate(&self, progress: f32) -> Frame {
+    let frame = self.0.evaluate(progress);
+    Frame {
+      poses: frame.poses.into_iter().map(|run| PoseRun { tag: run.tag, poses: Table::from_core(run.poses) }).collect(),
+      histories: frame.histories.into_iter().map(|run| HistoryRun { tag: run.tag, points: Table::from_core(run.points) }).collect(),
+    }
   }
 }

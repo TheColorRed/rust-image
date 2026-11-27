@@ -1,0 +1,107 @@
+$schema: https://alakazam-image-editor.s3.us-east-1.amazonaws.com/plugins/plugin.schema.json
+id: alakazam.ai-tools
+name: AI Tools
+version: 1.0.1
+description: "AI tools for the AI tab, run through the Alakazam API with Stability AI: make, erase, replace or recolor things, remove the background, and restyle a photo."
+
+contributes:
+  controls:
+    - root: AI
+      items:
+        - path: Generate
+          entry: generate.js
+          examples:
+            - generate a new object
+            - add a hat on his head
+            - put a dog next to her
+            - draw a red umbrella
+            - add clouds to the sky
+            - put a boat on the water
+            - make a cat appear on the couch
+            - create something new in this spot
+        - path: Erase
+          entry: erase.js
+          examples:
+            - erase a big area with AI
+            - fill a large area with AI
+            - erase and let AI fill in what was there
+            - wipe out a whole section of the photo
+            - AI erase
+        - path: Replace
+          entry: replace.js
+          examples:
+            - replace the car with a bike
+            - swap the dog for a cat
+            - turn the cup into a flower
+            - change that thing into something else
+            - put a different hat on him instead
+            - exchange the chair for a sofa
+        - path: Recolor
+          entry: recolor.js
+          examples:
+            - make the shirt blue
+            - change the color of the car
+            - recolor the dress
+            - paint the wall green
+            - change the color of her clothes
+            - make the jacket a different color
+            - turn the flowers yellow
+            - make the sky a different color
+        - path: Remove Background
+          entry: remove-background.js
+          examples:
+            - remove the background
+            - cut me out of the photo
+            - make the background transparent
+            - keep only the person
+            - replace the background with white
+            - put me on a plain background
+            - erase the background behind the subject
+            - background removal
+        - path: Restyle
+          entry: restyle.js
+          examples:
+            - make it look like a painting
+            - turn the photo into a cartoon
+            - anime style
+            - make it look like a watercolor
+            - turn it into a comic book drawing
+            - oil painting style
+            - make it look like a pencil sketch
+            - restyle the photo
+        - path: Sketch to Picture
+          entry: sketch-to-picture.js
+          examples:
+            - turn my drawing into a photo
+            - make my sketch real
+            - draw something and make it a picture
+            - make a doodle look realistic
+            - sketch to image
+            - turn lines I draw into a real picture
+        - path: Style from a Photo
+          entry: style-from-photo.js
+          examples:
+            - use the style of another photo
+            - make it look like this other picture
+            - copy the look of a painting I have
+            - match the style of a reference image
+            - apply the colors and style from a different photo
+            - style transfer
+
+files:
+  - path: generate.js
+    sha256: ac7e1f453229cc80578f72699049e04c1cbe8881112a83facee77837d4b9244b
+  - path: erase.js
+    sha256: e886d34693b5cb5dcca918ee51f60aff17435540e933695c8c12d885103d2542
+  - path: replace.js
+    sha256: 6a4835b24b0ba439c132731a44c065be63432ae5d6bbaf7430655ffdeda10e51
+  - path: recolor.js
+    sha256: e169e7b76f4a6780bb24f900a7e365551b8e743218ae1b572664d91f98697699
+  - path: remove-background.js
+    sha256: dad555583c7150f7cea01c2ad5ccac86c62c0a82f0706311c7e692dfcdbc551c
+  - path: restyle.js
+    sha256: b012f4625026c568ab44e91083961f6da4eb987d81444207f8d3fcf347986142
+  - path: sketch-to-picture.js
+    sha256: 9fa2e0009f89b5f5ba3cf028ebeaa189cf7b444c7db9aec484e30668546fabc5
+  - path: style-from-photo.js
+    sha256: 3247715b23e52ac731f0d9eae6b6eb597db6003955934086cc3c8a13918eda9c

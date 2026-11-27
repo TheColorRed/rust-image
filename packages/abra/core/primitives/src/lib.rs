@@ -6,6 +6,7 @@ pub mod color;
 pub mod gaussian;
 pub mod image;
 pub mod resolution;
+pub mod table;
 
 pub use self::channels::{Channel, ChannelMask, Channels};
 pub use self::color::{
@@ -14,3 +15,4 @@ pub use self::color::{
 };
 pub use self::image::{DeferredPixels, Image};
 pub use self::resolution::Resolution;
+pub use self::table::Table;

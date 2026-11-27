@@ -1,6 +1,6 @@
 [package]
 name = "vessel-api"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 description = "The API that Vessel apps are written against: components with typed events, reactive properties and a canvas."
 

@@ -19,7 +19,6 @@ mod ai;
 mod beauty;
 mod blend;
 mod canvas;
-mod collage;
 mod color;
 mod drawing;
 mod effect;
@@ -31,8 +30,8 @@ mod gradient;
 mod image;
 mod mask;
 mod animation;
-mod particles;
 mod sprites;
+mod table;
 mod tools;
 mod transform;
 mod typography;
@@ -49,7 +48,7 @@ pub use adjustments::{
   selective_color, threshold, vibrance, curves, black_white,
 };
 pub use ai::{
-  AiListening, AiModel, AiOutput, AiOutputKind, BodyParser, BodySegments, DepthMap, ImageModel, Instance, LabelMap,
+  AiListening, AiModel, AiOutput, AiOutputKind, BodyParser, BodySegments, DepthMap, Embedding, ImageModel, Instance, LabelMap,
   Listening, ProgressListener,
 };
 pub use beauty::{SkinSmooth, SkinTan, SkinTone, skin_smooth, skin_tan, skin_tone};
@@ -58,7 +57,6 @@ pub use canvas::{
   AddCanvasOptions, Canvas, CanvasTransform, CoverView, DropShadow, Layer, LayerEffects, LayerTransform, NewLayerOptions, Stroke,
   add_canvas_options, cover_view, new_layer_options,
 };
-pub use collage::{Collage, CollageOptions};
 pub use color::{Bins, Color, Harmony, Histogram, Palette, luma, luma_weights};
 pub use drawing::{Brush, Painter, max_stroke_points, stroke_overlay, stroke_overlay_deferred};
 pub use fill::{Fill, FillArea, ImageRepeat, fill_area};
@@ -80,9 +78,9 @@ pub use geometry::{
   size_inscribed_after_rotation, size_mul, size_new, size_rotated_bounds, size_sub, size_sub_scalar, size_to_tuple,
 };
 pub use gradient::{ColorStop, Gradient, radial_gradient};
-pub use animation::{Impulse, Motion, Movers, PoseNoise, Schedule, SpeedResponse};
-pub use particles::{Emitter, ParticleSystem, Swarm};
-pub use sprites::{Blend, CurveRange, Random, Sprite, SpriteTrail, Sprites, TrailPoint, sprites, value_noise};
+pub use animation::{Ensemble, EnsembleOptions, Frame, HistoryRun, Impulse, Motion, Movers, PoseNoise, PoseRun, Schedule, SpeedResponse};
+pub use sprites::{Blend, CurveRange, Random, Sprite, SpriteBatch, SpriteTrail, Sprites, TrailBatch, TrailPoint, sprites, value_noise};
+pub use table::Table;
 pub use image::{Image, channel_index, channels_bytes_per_pixel, resolution_new, resolution_uniform};
 pub use abra::mask::prelude::{Blob, Falloff};
 pub use mask::{Mask, apply_mask_to_image, apply_mask_to_pixels_rgba, mask_value_to_alpha, rgba_to_gray};

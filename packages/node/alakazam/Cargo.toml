@@ -1,12 +1,13 @@
 [package]
 name = "alakazam"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 
 [dependencies]
 napi = { workspace = true, features = ["napi4"] }
 napi-derive = { workspace = true }
 abra = { workspace = true }
+abra-ai-core = { workspace = true }
 
 [features]
 # Renders live previews on the GPU; without it they run on the CPU.

@@ -1,25 +1,7 @@
 import { Subscription } from 'rxjs';
 import type { PickedImage } from '@/src/components/file-picker';
 import { pluginModules } from '@/src/lib/plugins/plugin-host';
-import {
-  createPluginFilePickerItem,
-  createPluginFontPickerItem,
-  createPluginPicturesItem,
-  createPluginHeaderItem,
-  createPluginGroupItem,
-  createPluginGradientItem,
-  createPluginCurveItem,
-  createPluginSubmenuItem,
-  createPluginSliderItem,
-  createPluginNumberItem,
-  createPluginSelectItem,
-  createPluginSizeItem,
-  createPluginTextItem,
-  createPluginToggleItem,
-  createPluginColorItem,
-  removePluginInspectorItems,
-  type PluginInspectorItem,
-} from '@/src/lib/plugins/plugin-inspector';
+import { pluginInspectorApi, removePluginInspectorItems, type PluginInspectorItem } from '@/src/lib/plugins/plugin-inspector';
 import { autosavePluginProject, restorePluginProject, type PluginProjectRef } from '@/src/lib/plugins/plugin-project';
 import { runPluginScript } from '@/src/lib/plugins/plugin-script';
 import type { Project } from '@/src/lib/project/project-store';
@@ -43,6 +25,7 @@ import {
 import type { CanvasLike } from '@abra/core/canvas';
 import { readPluginScript } from '@alakazam/mobile';
 import { errorMessage } from '@/src/lib/utils/error-message';
+import { warn } from '@/src/lib/log';
 
 /** A workspace a plugin adds, as the plugins screen lists it. `project` is the saved project it opens, when it opens one. */
 export type PluginWorkspaceInfo = { pluginId: string; id: string; title: string; entryPath: string; project?: Project };
@@ -73,7 +56,6 @@ const SURFACES = [
 let open: { rebuild: () => void } | null = null;
 
 /** Why something failed, in words: a native error keeps its explanation in `inner`, not in `message`. */
-const message = errorMessage;
 
 /**
  * Opens a workspace: runs its script, lets it make its controls and its canvas, and puts what it made in the plugin editor state, which
@@ -110,23 +92,13 @@ export function openPluginWorkspace(workspace: PluginWorkspaceInfo, project: Plu
     let collecting: PluginInspectorItem[] | null = null;
     module = runPluginScript(
       readPluginScript(workspace.entryPath),
-      pluginModules(workspace.pluginId, events, {
-        filePicker: (label, options) => collecting?.push(createPluginFilePickerItem(workspace.pluginId, label, options)),
-        header: (text, options) => collecting?.push(createPluginHeaderItem(workspace.pluginId, text, options)),
-        group: (label, options) => collecting?.push(createPluginGroupItem(workspace.pluginId, label, options)),
-        gradient: (label, options) => collecting?.push(createPluginGradientItem(workspace.pluginId, label, options)),
-        curve: (label, options) => collecting?.push(createPluginCurveItem(workspace.pluginId, label, options)),
-        submenu: (label, options) => collecting?.push(createPluginSubmenuItem(workspace.pluginId, label, options)),
-        slider: (label, options) => collecting?.push(createPluginSliderItem(workspace.pluginId, label, options)),
-        size: (label, options) => collecting?.push(createPluginSizeItem(workspace.pluginId, label, options)),
-        select: (label, options) => collecting?.push(createPluginSelectItem(workspace.pluginId, label, options)),
-        number: (label, options) => collecting?.push(createPluginNumberItem(workspace.pluginId, label, options)),
-        toggle: (label, options) => collecting?.push(createPluginToggleItem(workspace.pluginId, label, options)),
-        color: (label, options) => collecting?.push(createPluginColorItem(workspace.pluginId, label, options)),
-        text: (label, options) => collecting?.push(createPluginTextItem(workspace.pluginId, label, options)),
-        fontPicker: (label, options) => collecting?.push(createPluginFontPickerItem(workspace.pluginId, label, options)),
-        pictures: (label, options) => collecting?.push(createPluginPicturesItem(workspace.pluginId, label, options)),
-      }),
+      pluginModules(
+        workspace.pluginId,
+        events,
+        pluginInspectorApi(workspace.pluginId, item => {
+          collecting?.push(item);
+        }),
+      ),
       `${workspace.title} workspace`,
     ) as WorkspaceModule;
     const script = module;
@@ -140,7 +112,7 @@ export function openPluginWorkspace(workspace: PluginWorkspaceInfo, project: Plu
         render();
         error.next(null);
       } catch (failure) {
-        error.next(message(failure));
+        error.next(errorMessage(failure));
       } finally {
         // Two controls can share a label, so each is named by its surface, its kind, its label and how many came before it with them.
         const seen = new Map<string, number>();
@@ -171,7 +143,7 @@ export function openPluginWorkspace(workspace: PluginWorkspaceInfo, project: Plu
         // The plugin may have changed the canvas it returned again, so the preview looks at it again.
         pluginEditorRedraw.next();
       } catch (failure) {
-        if (run === previewRun) pluginEditorPreviewError.next(message(failure));
+        if (run === previewRun) pluginEditorPreviewError.next(errorMessage(failure));
       } finally {
         if (run === previewRun) pluginEditorBuilding.next(false);
       }
@@ -188,9 +160,9 @@ export function openPluginWorkspace(workspace: PluginWorkspaceInfo, project: Plu
     if (project.current) restorePluginProject(project.current, open.rebuild);
     stopSaving = autosavePluginProject(workspace, project);
   } catch (failure) {
-    console.warn(`Could not open the ${workspace.title} workspace:`, message(failure));
+    warn('plugins', `Could not open the ${workspace.title} workspace:`, errorMessage(failure));
     // A workspace that fails to load still opens its inspector, which says why.
-    pluginEditorInspectorError.next(message(failure));
+    pluginEditorInspectorError.next(errorMessage(failure));
     pluginEditorHasInspector.next(true);
   }
   return () => {
@@ -202,7 +174,7 @@ export function openPluginWorkspace(workspace: PluginWorkspaceInfo, project: Plu
     try {
       module?.dispose?.();
     } catch (failure) {
-      console.warn(`The ${workspace.title} workspace could not clean up:`, failure);
+      warn('plugins', `The ${workspace.title} workspace could not clean up:`, failure);
     }
     removePluginInspectorItems(workspace.pluginId);
     pluginEditorItems.next([]);

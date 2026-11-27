@@ -14,6 +14,11 @@ struct Present {
   view: vec4<f32>,
   // The color of what is past the source, straight RGBA.
   outside: vec4<f32>,
+  // What shows through the see-through parts of the source: two colors in squares of `backdrop.x` screen pixels. `backdrop.y` is 0 for
+  // no backdrop (the source's alpha is drawn as it is).
+  light: vec4<f32>,
+  dark: vec4<f32>,
+  backdrop: vec4<f32>,
 };
 @group(0) @binding(2) var<uniform> present: Present;
 
@@ -37,13 +42,64 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
   // stretched.
   if (any(in.uv < vec2<f32>(0.0)) || any(in.uv > vec2<f32>(1.0))) {
     color = present.outside;
+  } else if (present.backdrop.y > 0.0 && color.a < 1.0) {
+    // The see-through parts of the picture show the backdrop, in squares that stay the same size on the screen at any zoom.
+    let square = vec2<i32>(floor(in.position.xy / present.backdrop.x));
+    let back = select(present.light, present.dark, ((square.x + square.y) & 1) == 1);
+    color = vec4<f32>(mix(back.rgb, color.rgb, color.a), back.a + color.a * (1.0 - back.a));
   }
   return color;
 }
 "#;
 
-/// How a [`Presenter`] draws. [`Default`] never waits for vsync and shows black past a picture; an app changes either to
-/// suit what it shows (a game or a video wants vsync, an editor on a light page may want its page color).
+/// What shows through the see-through parts of a picture. A screen shows only the colors of a pixel, so without a backdrop a
+/// see-through pixel shows whatever color it still holds (the background a cut-out removed, say).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Backdrop {
+  /// Squares of two colors, as photo editors show transparency.
+  Checkerboard {
+    /// How many screen pixels across a square is.
+    size: f32,
+    /// The color of the first square, straight RGBA from 0 to 1.
+    light: [f32; 4],
+    /// The color of the squares beside it.
+    dark: [f32; 4],
+  },
+  /// One color (straight RGBA, 0 to 1).
+  Color([f32; 4]),
+  /// None: the picture's alpha is drawn as it is, for a surface that is itself see-through (an overlay over other views).
+  None,
+}
+
+impl Default for Backdrop {
+  fn default() -> Self {
+    Backdrop::Checkerboard { size: 12.0, light: [0.42, 0.42, 0.42, 1.0], dark: [0.30, 0.30, 0.30, 1.0] }
+  }
+}
+
+impl Backdrop {
+  /// The `light`, `dark` and `backdrop` values of the shader's uniform.
+  fn uniform(&self) -> [[f32; 4]; 3] {
+    match self {
+      Backdrop::Checkerboard { size, light, dark } => [*light, *dark, [size.max(1.0), 1.0, 0.0, 0.0]],
+      Backdrop::Color(color) => [*color, *color, [1.0, 1.0, 0.0, 0.0]],
+      Backdrop::None => [[0.0; 4], [0.0; 4], [1.0, 0.0, 0.0, 0.0]],
+    }
+  }
+}
+
+/// The bytes of the shader's uniform: the view, the outside color and the backdrop.
+fn present_uniform(p_view: [f32; 4], p_outside: [f32; 4], p_backdrop: &Backdrop) -> Vec<u8> {
+  let [light, dark, backdrop] = p_backdrop.uniform();
+  [p_view, p_outside, light, dark, backdrop].concat().iter().flat_map(|value| value.to_ne_bytes()).collect()
+}
+
+/// The size of the shader's uniform: five `vec4<f32>`.
+const UNIFORM_SIZE: u64 = 5 * 16;
+
+/// How a [`Presenter`] draws. [`Default`] never waits for vsync, shows black past a picture and a checkerboard through its
+/// see-through parts; an app changes any of them to suit what it shows (a game or a video wants vsync, an editor on a light
+/// page may want its page color).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PresentOptions {
   /// When a frame reaches the screen. `AutoNoVsync` (the default) shows the newest frame at once, which suits dragging a
@@ -52,11 +108,13 @@ pub struct PresentOptions {
   pub present_mode: wgpu::PresentMode,
   /// The color, straight RGBA from 0 to 1, of what a view shows past the picture. Default opaque black.
   pub outside: [f32; 4],
+  /// What shows through the see-through parts of the picture. Default a gray checkerboard.
+  pub backdrop: Backdrop,
 }
 
 impl Default for PresentOptions {
   fn default() -> Self {
-    Self { present_mode: wgpu::PresentMode::AutoNoVsync, outside: [0.0, 0.0, 0.0, 1.0] }
+    Self { present_mode: wgpu::PresentMode::AutoNoVsync, outside: [0.0, 0.0, 0.0, 1.0], backdrop: Backdrop::default() }
   }
 }
 
@@ -70,6 +128,12 @@ impl PresentOptions {
   /// Sets [`outside`](Self::outside).
   pub fn with_outside(mut self, p_rgba: [f32; 4]) -> Self {
     self.outside = p_rgba;
+    self
+  }
+
+  /// Sets [`backdrop`](Self::backdrop).
+  pub fn with_backdrop(mut self, p_backdrop: Backdrop) -> Self {
+    self.backdrop = p_backdrop;
     self
   }
 }
@@ -172,7 +236,7 @@ impl Presenter {
     });
     let view_buffer = device.create_buffer(&wgpu::BufferDescriptor {
       label: Some("present::view"),
-      size: 32,
+      size: UNIFORM_SIZE,
       usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
       mapped_at_creation: false,
     });
@@ -269,7 +333,7 @@ impl Presenter {
       wgpu::CurrentSurfaceTexture::Validation => return Err(anyhow!("surface rejected the frame")),
     };
     let device = &self.ctx.device;
-    self.ctx.queue.write_buffer(&self.view_buffer, 0, &[p_view, self.options.outside].concat().iter().flat_map(|value| value.to_ne_bytes()).collect::<Vec<u8>>());
+    self.ctx.queue.write_buffer(&self.view_buffer, 0, &present_uniform(p_view, self.options.outside, &self.options.backdrop));
     let source = p_texture.create_view(&wgpu::TextureViewDescriptor::default());
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
       label: Some("present::bind_group"),
@@ -381,21 +445,38 @@ mod tests {
   #[test]
   fn a_view_shows_only_that_part_of_the_texture() -> Result<()> {
     // The right half is pure blue.
-    assert_eq!(shown_pixel([0.5, 0.0, 0.5, 1.0], [0.0, 0.0, 0.0, 1.0])?, vec![0, 0, 255, 255]);
+    assert_eq!(shown_pixel([0.5, 0.0, 0.5, 1.0], [0.0, 0.0, 0.0, 1.0], 255, &Backdrop::default())?, vec![0, 0, 255, 255]);
     Ok(())
   }
 
   #[test]
   fn what_a_view_shows_past_the_texture_is_the_outside_color() -> Result<()> {
     // The view starts at the texture's right edge, so the one pixel shown is past it: not the edge stretched.
-    assert_eq!(shown_pixel([1.0, 0.0, 1.0, 1.0], [0.0, 0.0, 0.0, 1.0])?, vec![0, 0, 0, 255]);
-    assert_eq!(shown_pixel([1.0, 0.0, 1.0, 1.0], [1.0, 0.0, 0.0, 1.0])?, vec![255, 0, 0, 255]);
-    assert_eq!(shown_pixel([-1.0, 0.0, 1.0, 1.0], [0.0, 1.0, 0.0, 0.0])?, vec![0, 255, 0, 0]);
+    assert_eq!(shown_pixel([1.0, 0.0, 1.0, 1.0], [0.0, 0.0, 0.0, 1.0], 255, &Backdrop::default())?, vec![0, 0, 0, 255]);
+    assert_eq!(shown_pixel([1.0, 0.0, 1.0, 1.0], [1.0, 0.0, 0.0, 1.0], 255, &Backdrop::default())?, vec![255, 0, 0, 255]);
+    assert_eq!(shown_pixel([-1.0, 0.0, 1.0, 1.0], [0.0, 1.0, 0.0, 0.0], 255, &Backdrop::default())?, vec![0, 255, 0, 0]);
     Ok(())
   }
 
-  /// The one pixel a view of a four pixel picture (red, red, blue, blue) is drawn as, with `p_outside` past the picture.
-  fn shown_pixel(p_view: [f32; 4], p_outside: [f32; 4]) -> Result<Vec<u8>> {
+  #[test]
+  fn the_see_through_parts_of_a_picture_show_the_backdrop_and_not_the_colors_they_hold() -> Result<()> {
+    let white = Backdrop::Color([1.0, 1.0, 1.0, 1.0]);
+    // A blue pixel that is not there at all shows the backdrop.
+    assert_eq!(shown_pixel([0.5, 0.0, 0.5, 1.0], [0.0; 4], 0, &white)?, vec![255, 255, 255, 255]);
+    // Half there is half way between the two.
+    let half = shown_pixel([0.5, 0.0, 0.5, 1.0], [0.0; 4], 128, &white)?;
+    assert!(half[0].abs_diff(127) <= 2 && half[2] == 255 && half[3] == 255, "{half:?}");
+    // The first square of a checkerboard is its light color.
+    let squares = Backdrop::Checkerboard { size: 8.0, light: [0.0, 1.0, 0.0, 1.0], dark: [1.0, 0.0, 0.0, 1.0] };
+    assert_eq!(shown_pixel([0.5, 0.0, 0.5, 1.0], [0.0; 4], 0, &squares)?, vec![0, 255, 0, 255]);
+    // With no backdrop, the alpha is drawn as it is.
+    assert_eq!(shown_pixel([0.5, 0.0, 0.5, 1.0], [0.0; 4], 0, &Backdrop::None)?, vec![0, 0, 255, 0]);
+    Ok(())
+  }
+
+  /// The one pixel a view of a four pixel picture (red, red, blue, blue, the blue `p_blue_alpha` opaque) is drawn as, with `p_outside`
+  /// past the picture and `p_backdrop` through its see-through parts.
+  fn shown_pixel(p_view: [f32; 4], p_outside: [f32; 4], p_blue_alpha: u8, p_backdrop: &Backdrop) -> Result<Vec<u8>> {
     let ctx = GpuContext::new_default_blocking()?;
     let device = &ctx.device;
     let size = |width| wgpu::Extent3d { width, height: 1, depth_or_array_layers: 1 };
@@ -413,7 +494,7 @@ mod tests {
     };
     // Four pixels: red, red, blue, blue. The right half is pure blue.
     let source = make(4, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
-    let pixels = [255u8, 0, 0, 255, 255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255];
+    let pixels = [255u8, 0, 0, 255, 255, 0, 0, 255, 0, 0, 255, p_blue_alpha, 0, 0, 255, p_blue_alpha];
     ctx.queue.write_texture(
       source.as_image_copy(),
       &pixels,
@@ -448,11 +529,11 @@ mod tests {
     });
     let view_buffer = device.create_buffer(&wgpu::BufferDescriptor {
       label: None,
-      size: 32,
+      size: UNIFORM_SIZE,
       usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
       mapped_at_creation: false,
     });
-    ctx.queue.write_buffer(&view_buffer, 0, &[p_view, p_outside].concat().iter().flat_map(|value| value.to_ne_bytes()).collect::<Vec<u8>>());
+    ctx.queue.write_buffer(&view_buffer, 0, &present_uniform(p_view, p_outside, p_backdrop));
     let source_view = source.create_view(&Default::default());
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
       label: None,

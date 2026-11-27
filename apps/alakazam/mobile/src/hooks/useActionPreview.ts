@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { ensureBase, editorPreview, showTool } from '@/src/lib/editor/editor-preview';
-import { isStackDeferred, restForAction } from '@/src/lib/editor/editor-replay';
+import { restForAction } from '@/src/lib/editor/editor-render-cache';
+import { isStackDeferred } from '@/src/lib/editor/editor-steps';
 import { owning } from '@/src/lib/native/native-handles';
 import { actionPreviewRequested$ } from '@/src/state/commands';
 import { editBaseImage } from '@/src/state/session';

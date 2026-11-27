@@ -16,6 +16,10 @@ export type AiAnalysis = {
   regenerate: () => void;
 };
 
+/**
+ * Order: the editor session (`editor-session.ts`) registers the analyses when it is first imported. The editor screen imports it before it
+ * shows the panel that reads this list, so the list is full by then. Anything that reads it outside the editor imports the session first.
+ */
 const registered = new Map<string, AiAnalysis>();
 
 /** Registers an analysis under a name. Registering the same name again (Fast Refresh) replaces it. */

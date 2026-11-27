@@ -17,7 +17,7 @@ import { gradientChoiceRequested$, sliderCommitRequested } from '@/src/state/com
 import { pickGradient } from '@/src/state/gradient-picker';
 import { adjustments, adjustments$ } from '@/src/state/edits';
 import { previewBox, previewBox$ } from '@/src/state/gestures';
-import { currentImage, currentImage$, editBaseImage } from '@/src/state/session';
+import { currentImage, editBaseImage } from '@/src/state/session';
 
 /** The slider that holds the gradient's settings: what is open while the gradient is, and what the handles save into. */
 const settings = leafControls([gradientControl]).find(

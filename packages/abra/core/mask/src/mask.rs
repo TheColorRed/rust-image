@@ -109,6 +109,14 @@ impl Mask {
     }
   }
 
+  /// Creates a mask from the alpha of each pixel of an image: opaque is `255` and transparent is `0`. The colors are
+  /// ignored. It turns a cut-out (a picture whose background was made transparent) into the mask of what it kept.
+  pub fn from_alpha(p_img: &Image) -> Mask {
+    let (width, height) = p_img.dimensions::<u32>();
+    let values: Vec<u8> = p_img.rgba().par_chunks_exact(4).map(|pixel| pixel[3]).collect();
+    Mask::from_values(width, height, values)
+  }
+
   /// The mask's values and size, which is what effects read.
   pub fn plane(&self) -> &GrayPlane {
     &self.plane
@@ -807,6 +815,15 @@ mod tests {
   fn row_of(p_colors: &[(u8, u8, u8)]) -> Image {
     let pixels: Vec<u8> = p_colors.iter().flat_map(|(r, g, b)| [*r, *g, *b, 255]).collect();
     Image::new_from_pixels(p_colors.len() as u32, 1, pixels, abra_core::Channels::RGBA)
+  }
+
+  #[test]
+  fn a_mask_from_alpha_is_the_alpha_and_ignores_the_colors() {
+    let pixels = vec![0, 0, 0, 255, 255, 255, 255, 0, 40, 200, 90, 128];
+    let image = Image::new_from_pixels(3, 1, pixels, abra_core::Channels::RGBA);
+    let mask = Mask::from_alpha(&image);
+    assert_eq!((mask.width(), mask.height()), (3, 1));
+    assert_eq!(mask.plane().values(), &[255, 0, 128]);
   }
 
   #[test]

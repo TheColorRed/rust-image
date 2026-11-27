@@ -31,7 +31,7 @@ function setUp() {
   const { Registry, registries } = fakeRegistry();
   const target = { FinalizationRegistry: Registry };
   const warnings = [];
-  const ledger = loadTs('lib/native/handle-ledger.ts', {}, { __DEV__: false, console: { warn: (...args) => warnings.push(args) } });
+  const ledger = loadTs('lib/native/handle-ledger.ts', { '@/src/lib/log': { warn: (_key, ...message) => warnings.push(message) } }, { __DEV__: false });
   ledger.installHandleLedger(target);
   // What a generated class does: one registry for the class, a pointer object per handle.
   const registry = new target.FinalizationRegistry(() => {});

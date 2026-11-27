@@ -23,6 +23,7 @@ import { VesselView } from '@vessel/react-native';
 import { useEffect, useRef, useState, type ElementRef } from 'react';
 import { StyleSheet, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 import { auditTime } from 'rxjs';
+import { warn } from '@/src/lib/log';
 
 type Open = { preview: ImagePreview; canvas: CanvasLike };
 
@@ -63,7 +64,7 @@ export function WorkspacePreview({ canvas }: { canvas: CanvasLike | null }) {
       try {
         return { preview: keep(ImagePreview.fromCanvas(current)) as ImagePreview, canvas: current };
       } catch (failure) {
-        console.warn('The preview canvas was freed before it could be shown:', failure);
+        warn('preview', 'The preview canvas was freed before it could be shown:', failure);
         return null;
       }
     },

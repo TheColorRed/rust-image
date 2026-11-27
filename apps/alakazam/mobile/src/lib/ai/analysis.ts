@@ -1,14 +1,11 @@
 import { TransformAlgorithm, type MaskLike } from '@abra/core/mask';
-import { type Image as AbraPixels } from '@abra/core/image';
 import { type PersonDetection } from '@alakazam/mobile';
 import { detectSkinAsync, findPeopleAsync } from '@alakazam/mobile';
-import { aiProgress } from '@/src/state/ai-progress';
-import { faceBoxes, people, skinMask } from '@/src/state/analysis';
-import { adjustments } from '@/src/state/edits';
-import { personSelection } from '@/src/state/person-selection';
+import { dropAiTask, finishAiTask, startAiTask } from '@/src/state/ai-progress';
+import { analysisVersion, faceBoxes, people, skinMask } from '@/src/state/analysis';
 import type { Spot } from '@/src/lib/project/timeline';
 import { cropKey, maskInEditFrame } from '@/src/lib/editor/editor-pictures';
-import { release } from '@/src/lib/native/native-handles';
+import { release, replaceHandle } from '@/src/lib/native/native-handles';
 
 // The masks made from the skin and the people, kept until either changes: making one takes as long as a pass over the photo.
 // The skin and the people are found in the uncropped original, so what the edits use is those cut by the crops that are applied.
@@ -77,7 +74,7 @@ export const framedPeople = (): PersonDetection[] | null => cache().framedList;
  * The mask of the skin of the person with this id, or of everyone, at the size of the photo the skin was found in. It is nothing
  * while the skin has not been found. The same mask is handed out until the skin or the people change, so do not free it.
  */
-export const skinMaskOf = (personId: number | null | undefined): MaskLike | undefined => {
+const skinMaskOf = (personId: number | null | undefined): MaskLike | undefined => {
   const { full, framedSkin: skin, framedList: list } = cache();
   const id = personId ?? null;
   if (!full.has(id)) {
@@ -122,9 +119,6 @@ export const skinMaskSized = (
   }
   return result;
 };
-
-/** The mask of the skin the effects work on: the selected person's, or everyone's when nobody is selected. Do not free it. */
-export const selectedSkinMask = (): MaskLike | undefined => skinMaskOf(personSelection.value.selectedId);
 
 /** The box of the person with this id, in the pixels of a photo that is `width` wide. Nothing when there is no such person. */
 export const personIn = (width: number, id: number | null | undefined) => {
@@ -199,18 +193,16 @@ let detecting: Promise<void> | undefined;
  */
 export const detectSkin = (photo: Parameters<typeof detectSkinAsync>[0]): Promise<void> => {
   if (skinMask.value) return Promise.resolve();
-  aiProgress.next({ ...aiProgress.value, skin: null });
+  startAiTask('skin');
   detecting ??= detectSkinAsync(photo)
     .then(mask => {
-      aiProgress.next({ ...aiProgress.value, skin: 1 });
-      release(skinMask.value);
-      skinMask.next(mask);
-      adjustments.next({ ...adjustments.value });
+      finishAiTask('skin');
+      replaceHandle(skinMask, mask);
+      analysisVersion.next(analysisVersion.value + 1);
     })
     .catch(error => {
       // A model that could not run (it is not on the device) did no work, so it leaves nothing on the bar.
-      const { skin: _failed, ...others } = aiProgress.value;
-      aiProgress.next(others);
+      dropAiTask('skin');
       throw error;
     })
     .finally(() => {
@@ -234,10 +226,10 @@ export const detectPeople = (
   if (people.value) return Promise.resolve(people.value);
   if (!findingPeople) {
     // A run the user did not ask for (the photo just opened) stays off the progress bar.
-    if (!silent) aiProgress.next({ ...aiProgress.value, people: null });
+    if (!silent) startAiTask('people');
     findingPeople = findPeopleAsync(photo)
       .then(found => {
-        if (!silent) aiProgress.next({ ...aiProgress.value, people: 1 });
+        if (!silent) finishAiTask('people');
         if (isCancelled()) found.forEach(person => release(person.mask));
         else people.next(found);
         return found;
@@ -245,8 +237,7 @@ export const detectPeople = (
       .catch(error => {
         // A run that failed did no work, so it leaves nothing on the bar.
         if (!silent) {
-          const { people: _failed, ...others } = aiProgress.value;
-          aiProgress.next(others);
+          dropAiTask('people');
         }
         throw error;
       })

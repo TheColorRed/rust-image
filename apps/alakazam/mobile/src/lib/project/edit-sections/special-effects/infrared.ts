@@ -5,6 +5,7 @@ export const infraredControl = {
   kind: 'slider',
   key: 'action-infrared',
   label: 'Infrared',
+  examples: ['infrared', 'white trees like infrared film', 'surreal infrared look', 'IR photo'],
   min: 0,
   max: 1,
   step: 0.01,

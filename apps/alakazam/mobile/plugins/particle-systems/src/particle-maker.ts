@@ -1,6 +1,7 @@
 import { Canvas, type CanvasLike, type LayerLike } from '@abra/core/canvas';
 import { Color } from '@abra/core/color';
 import { Image, type ImageLike } from '@abra/core/image';
+import { Falloff, Mask } from '@abra/core/mask';
 import type { SpritesLike } from '@abra/core/sprites';
 import { app, inspector, release } from '@alakazam/sdk';
 import {
@@ -9,6 +10,7 @@ import {
   MAX_CHILD_DEPTH,
   CURVE_PRESETS,
   STARTERS,
+  SPRITE_LOOK,
   SWATCHES,
   blankSystem,
   finite,
@@ -23,9 +25,10 @@ import {
   type ModuleName,
   type RangeDef,
   type SavedSystem,
+  type SpriteDef,
   type SystemDef,
 } from './particles/definition';
-import { particleSprites, prepareParticles, type PreparedParticles } from './particles/system';
+import { particleSprites } from './particles/system';
 
 /**
  * The Particle Maker: makes particle systems, keeps each as a save of this plugin (`app.saves`), and shows the one being made playing live,
@@ -82,7 +85,7 @@ let builtFrom = '';
  * The system as the library makes it, and what does not change as it goes through its life already worked out, kept for as long as the system and
  * what it is drawn over stay the same, so a frame only has to work out where each particle is at its age.
  */
-let compiled: { key: string; made: MadeSystem; prepared: PreparedParticles } | null = null;
+let compiled: { key: string; made: MadeSystem } | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** Whether a tap on the preview moves the source. It starts with the first preview and stops when the workspace closes. */
 let picking = false;
@@ -120,6 +123,89 @@ const freeName = (name: string, except?: Entry) => {
   let free = name.trim() || 'System';
   for (let at = 2; taken.has(free); at++) free = `${name.trim() || 'System'} ${at}`;
   return free;
+};
+
+/** The folder of the plugin (see `assets` in plugin.yml) that holds the sprites it ships, in folders of their own such as `smoke`. */
+const SPRITE_FOLDER = 'assets/sprites';
+
+/**
+ * The textures made from sprites, by the file and the look they were made with, so that a frame does not make one again. A slider drag makes a texture
+ * for every value it passes, so only the last `SPRITES_KEPT` are kept and the oldest are let go first.
+ */
+const sprites = new Map<string, ImageLike>();
+const SPRITES_KEPT = 4;
+/** The picture read from the last sprite file, so a slider that changes how it is made does not read and decode the file again. */
+let photo: { key: string; image: ImageLike } | null = null;
+
+/** The texture to draw a sprite as: its picture, made clear of its dark ground when the sprite says so, or nothing when the file is gone or is not a picture. */
+const spriteImage = (sprite: SpriteDef) => {
+  const { file, shipped, clear, cut, thickness, softEdges } = sprite;
+  const source = `${shipped ? 'plugin' : 'saves'}:${file}`;
+  const key = `${source}:${clear ? [cut, thickness, softEdges].join(',') : 'as-is'}`;
+  const kept = sprites.get(key);
+  if (kept) return kept;
+  try {
+    if (photo?.key !== source) {
+      const path = shipped ? app.assets.path(file) : app.saves.pathOf(file);
+      if (!path) return undefined;
+      // A texture that is the picture itself ("as is") goes with it.
+      for (const [other, texture] of sprites) if (texture === photo?.image) sprites.delete(other);
+      release(photo?.image);
+      photo = { key: source, image: Image.read(path) };
+    }
+    // The picture's light becomes its opacity, so no dark box is left around a particle: a white picture whose opacity is a ramp of the picture's
+    // brightness (clear at `cut`, solid at `solid`), taken down toward the edges by a soft oval so that there is no border either.
+    let texture = photo.image;
+    if (clear) {
+      const solid = Math.min(255, Math.max(cut + 1, Math.round(255 - thickness * 1.95)));
+      const [width, height] = [photo.image.width(), photo.image.height()];
+      const ramp = Mask.fromBrightnessRange(photo.image, solid, 255, solid - cut);
+      const oval =
+        softEdges > 0
+          ? Mask.fromBlobs(width, height, [
+              {
+                center: { x: width / 2, y: height / 2 },
+                halfSize: { width: width / 2, height: height / 2 },
+                angle: 0,
+                falloff: Falloff.Smooth.new({ fade: softEdges / 100 }),
+              },
+            ])
+          : null;
+      const mask = oval ? ramp.multiplied(oval) : ramp;
+      const white = Color.fromRgb(255, 255, 255);
+      texture = Image.newFromColor(width, height, white);
+      mask.applyToImage(texture);
+      release(white, ramp, oval, mask === ramp ? null : mask);
+    }
+    sprites.set(key, texture);
+    for (const [oldest, old] of sprites) {
+      if (sprites.size <= SPRITES_KEPT) break;
+      if (old !== photo.image) release(old);
+      sprites.delete(oldest);
+    }
+    return texture;
+  } catch (failure) {
+    console.warn(`The Particle Maker could not read the sprite ${file}:`, String((failure as Error)?.message ?? failure));
+    return undefined;
+  }
+};
+
+/** Removes the sprite files that no saved system uses any more, which is what is left when a sprite is replaced or removed or a system is deleted. */
+const dropUnusedSprites = () => {
+  const used = JSON.stringify(entries.map(entry => entry.saved));
+  for (const file of app.saves.list()) {
+    if (!file.startsWith('sprite-') || used.includes(`"${file}"`)) continue;
+    for (const [key, texture] of sprites) {
+      if (!key.startsWith(`saves:${file}:`)) continue;
+      if (texture !== photo?.image) release(texture);
+      sprites.delete(key);
+    }
+    if (photo?.key === `saves:${file}`) {
+      release(photo.image);
+      photo = null;
+    }
+    app.saves.remove(file);
+  }
 };
 
 /** Writes the current system when it changed since it was last written. */
@@ -324,13 +410,18 @@ const mainControls = (system: SystemDef) => {
 const emissionControls = (system: SystemDef) => {
   // A sub-emitter is born from each particle, so it has an amount and no schedule.
   const root = editing.length === 0;
-  inspector.group('Emission', {
-    enabled: root ? system.emission.enabled : undefined,
-    onToggle: on => {
-      system.emission.enabled = on;
-      invalidate();
-    },
-  });
+  // Emission is always on, since a system always needs an amount. The top-level system chooses whether they all come at once or over time.
+  inspector.group('Emission');
+  if (root) {
+    inspector.select('Particles Come', {
+      options: ['All At Once', 'Over Time'],
+      value: system.emission.enabled ? 'Over Time' : 'All At Once',
+      onChange: value => {
+        system.emission.enabled = value === 'Over Time';
+        invalidate();
+      },
+    });
+  }
   if (!root || !system.emission.enabled) {
     numberControl('Amount', system.count, { min: 1, max: 3000, step: 1 }, value => (system.count = Math.round(value)));
     return;
@@ -362,7 +453,7 @@ const emissionControls = (system: SystemDef) => {
 
 /** The controls of where particles are born. */
 const shapeControls = (system: SystemDef) => {
-  moduleGroup(system, 'shape', 'Shape');
+  inspector.group('Shape');
   // A shape with a place it comes from is moved by tapping the preview.
   inspector.select(sourceOf(system.emitter) ? 'Type (tap the preview to move it)' : 'Type', {
     options: EMITTER_TYPES.map(type => EMITTER_NAMES[type]),
@@ -564,6 +655,75 @@ const trailControls = (system: SystemDef) => {
 /** How each particle is drawn. Always on. */
 const rendererControls = (system: SystemDef) => {
   inspector.group('Renderer');
+  // The picker has a button for the sprites the plugin ships, which are whatever is in its `sprites` folder, beside the ones for the person's own files.
+  inspector.filePicker(system.sprite ? 'Change Sprite' : 'Add Sprite', {
+    source: 'both',
+    assets: SPRITE_FOLDER,
+    multiple: false,
+    thumbs: true,
+    onPick: files => {
+      const picked = files[files.length - 1];
+      if (!picked) return;
+      const place = (picked.fileCopyUri ?? picked.uri).replace(/^file:\/\//, '');
+      // A sprite the plugin ships is used where it is, and any other picture is kept with the plugin's saves, so the system finds its sprite in any
+      // project and after the original is moved or deleted.
+      const shipped = app.assets.list(SPRITE_FOLDER).find(file => app.assets.path(file) === place);
+      const extension = /\.(png|jpe?g|webp|gif|avif)$/i.exec(picked.name ?? picked.uri)?.[0].toLowerCase() ?? '.png';
+      const file = shipped ?? `sprite-${Date.now().toString(36)}${extension}`;
+      try {
+        if (!shipped) app.saves.importFile(file, place);
+      } catch (failure) {
+        console.warn('The Particle Maker could not add the sprite:', String((failure as Error)?.message ?? failure));
+        return;
+      }
+      const old = system.sprite;
+      system.sprite = {
+        file,
+        shipped: !!shipped,
+        columns: old?.columns ?? 1,
+        rows: old?.rows ?? 1,
+        cycles: old?.cycles ?? 1,
+        clear: old?.clear ?? SPRITE_LOOK.clear,
+        cut: old?.cut ?? SPRITE_LOOK.cut,
+        thickness: old?.thickness ?? SPRITE_LOOK.thickness,
+        softEdges: old?.softEdges ?? SPRITE_LOOK.softEdges,
+      };
+      dropUnusedSprites();
+      keep();
+      inspector.refresh();
+    },
+  });
+  if (system.sprite) {
+    const sprite = system.sprite;
+    inspector.select('Sprite', {
+      options: ['Remove'],
+      momentary: true,
+      onChange: () => {
+        system.sprite = null;
+        dropUnusedSprites();
+        keep();
+        inspector.refresh();
+      },
+    });
+    inspector.select('Background', {
+      options: ['Remove Dark', 'Keep As Is'],
+      value: sprite.clear ? 'Remove Dark' : 'Keep As Is',
+      onChange: value => {
+        sprite.clear = value === 'Remove Dark';
+        inspector.refresh();
+      },
+    });
+    if (sprite.clear) {
+      numberControl('Cut Darks', sprite.cut, { min: 0, max: 120, step: 1 }, value => (sprite.cut = Math.round(value)));
+      numberControl('Thickness', sprite.thickness, { min: 0, max: 100, step: 1 }, value => (sprite.thickness = Math.round(value)));
+      numberControl('Soft Edges', sprite.softEdges, { min: 0, max: 100, step: 1 }, value => (sprite.softEdges = Math.round(value)));
+    }
+    numberControl('Sheet Columns', sprite.columns, { min: 1, max: 32, step: 1 }, value => (sprite.columns = Math.round(value)));
+    numberControl('Sheet Rows', sprite.rows, { min: 1, max: 32, step: 1 }, value => (sprite.rows = Math.round(value)));
+    if (sprite.columns * sprite.rows > 1) {
+      numberControl('Plays Per Life', sprite.cycles, { min: 0, max: 20, step: 0.5 }, value => (sprite.cycles = value));
+    }
+  }
   inspector.select('Blend', {
     options: BLENDS,
     value: BLENDS.includes(system.blend) ? system.blend : 'Normal',
@@ -664,6 +824,7 @@ const libraryControls = () => {
       }
       app.saves.remove(entry.file);
       entries = entries.filter(each => each !== entry);
+      dropUnusedSprites();
       current = null;
       written = '';
       if (!entries.length) add('New System', 'Blank');
@@ -733,7 +894,6 @@ const FRAME_MS = 33;
 
 /** Lets go of what was made for the system, so it is made again for the next frame. */
 const dropCompiled = () => {
-  compiled?.prepared.dispose();
   compiled?.made.dispose();
   compiled = null;
 };
@@ -742,8 +902,10 @@ const free = () => {
   if (timer !== null) clearTimeout(timer);
   timer = null;
   dropCompiled();
-  release(layer, canvas, ...backdrops.values());
+  release(layer, canvas, ...backdrops.values(), ...new Set([...sprites.values(), photo?.image]));
   backdrops.clear();
+  sprites.clear();
+  photo = null;
   layer = null;
   canvas = null;
   builtFrom = '';
@@ -797,10 +959,9 @@ const render = (): SpritesLike | null => {
   ]);
   if (compiled?.key !== key) {
     dropCompiled();
-    const made = toSystem(system, PREVIEW[0], PREVIEW[1], variation, 0, playing);
-    compiled = { key, made, prepared: prepareParticles(made, backdropImage()) };
+    compiled = { key, made: toSystem(system, PREVIEW[0], PREVIEW[1], variation, playing, backdropImage(), spriteImage) };
   }
-  return particleSprites(compiled.prepared, playing ? ((Date.now() - startedAt) / (cycle * 1000)) % 1 : age / 100);
+  return particleSprites(compiled.made, playing ? ((Date.now() - startedAt) / (cycle * 1000)) % 1 : age / 100);
 };
 
 /** How many frames have been made, so the log can say the first few were. */
@@ -868,18 +1029,12 @@ const showSource = (shown: CanvasLike) => {
     release(color);
     app.gizmos.pickPoint(SOURCE, point => {
       // A tap changes the system being edited only when it is the system itself, which is the one with a place on the preview.
-      if (
-        editing.length ||
-        !current ||
-        !moduleOn(current.saved.system, 'shape') ||
-        !sourceOf(current.saved.system.emitter)
-      )
-        return;
+      if (editing.length || !current || !sourceOf(current.saved.system.emitter)) return;
       moveSource(current.saved.system.emitter, point);
       inspector.refresh();
     });
   }
-  const source = current && moduleOn(current.saved.system, 'shape') && sourceOf(current.saved.system.emitter);
+  const source = current && sourceOf(current.saved.system.emitter);
   // The preview shows the canvas it is given after this runs, so the dot is placed by the size of that one.
   if (source) app.gizmos.setPoint(SOURCE, source, shown);
   else app.gizmos.remove(SOURCE);

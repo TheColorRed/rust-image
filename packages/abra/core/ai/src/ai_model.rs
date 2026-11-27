@@ -21,6 +21,7 @@ use crate::{
   manifest::Manifest,
   onnx::OnnxSession,
   progress::ReportsProgress,
+  text::TextFeed,
 };
 use abra_core::Image;
 use mask::Mask;
@@ -33,11 +34,12 @@ pub struct AiModel {
   feed: Feed,
 }
 
-/// How a model is fed and read. A model with `inputs` in its manifest is run from them (see the `graph` module); any other takes one
-/// picture, with the named decoder reading what it returns.
+/// How a model is fed and read. A model with `decoder: embedding` reads text (see the `text` module); one with `inputs` in its manifest
+/// is run from them (see the `graph` module); any other takes one picture, with the named decoder reading what it returns.
 enum Feed {
   Single { input: InputSpec, decoder: Decoder },
   Graph(Graph),
+  Text(TextFeed),
 }
 
 impl AiModel {
@@ -58,12 +60,16 @@ impl AiModel {
   }
 
   fn with_manifest(p_onnx_path: impl AsRef<Path>, p_manifest: Manifest) -> Result<Self, AiError> {
-    let feed = match Graph::from_manifest(&p_manifest)? {
-      Some(graph) => Feed::Graph(graph),
-      None => Feed::Single {
-        input: InputSpec::from_manifest(&p_manifest)?,
-        decoder: Decoder::from_manifest(&p_manifest)?,
-      },
+    let feed = if p_manifest.decoder() == Some("embedding") {
+      Feed::Text(TextFeed::from_manifest(&p_manifest, p_onnx_path.as_ref())?)
+    } else {
+      match Graph::from_manifest(&p_manifest)? {
+        Some(graph) => Feed::Graph(graph),
+        None => Feed::Single {
+          input: InputSpec::from_manifest(&p_manifest)?,
+          decoder: Decoder::from_manifest(&p_manifest)?,
+        },
+      }
     };
     Ok(Self {
       session: OnnxSession::from_file(p_onnx_path, None)?,
@@ -103,6 +109,7 @@ impl AiModel {
     let needs_guide = match &self.feed {
       Feed::Single { input, .. } => input.guide,
       Feed::Graph(graph) => graph.needs_guide(),
+      Feed::Text(_) => return Err(AiError::invalid_input("This model reads text, not a picture: use run_text")),
     };
     if needs_guide != p_guide.is_some() {
       return Err(AiError::invalid_input(if needs_guide {
@@ -126,9 +133,21 @@ impl AiModel {
       }
       // The inputs are made, the model runs and the picture is read in one piece, so only the ends are reported.
       Feed::Graph(graph) => AiOutput::Image(graph.run(&self.session, p_image, p_guide)?),
+      Feed::Text(_) => unreachable!("a text model is refused above"),
     };
     p_progress(1.0);
     Ok(output)
+  }
+
+  /// Runs a model that reads text (a manifest with `decoder: embedding`) and gives [`AiOutput::Embedding`], what the text means as
+  /// numbers. Compare two with [`Embedding::similarity`](crate::Embedding::similarity).
+  ///
+  /// - `p_text`: The text. A text longer than the manifest's `max_tokens` is cut.
+  pub fn run_text(&self, p_text: &str) -> Result<AiOutput, AiError> {
+    match &self.feed {
+      Feed::Text(text) => Ok(AiOutput::Embedding(text.run(&self.session, p_text)?)),
+      _ => Err(AiError::invalid_input("This model reads a picture, not text: use run")),
+    }
   }
 }
 

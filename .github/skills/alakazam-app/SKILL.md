@@ -53,7 +53,7 @@ AI models run only when a control that needs one is used, and run once per photo
 
 ## Plugins
 
-The Alakazam App supports plugins to extend its functionality. Plugins can be used to add new image manipulation features, integrate with external services, or customize the user interface. See the [plugins document](./references/plugins.md) for information on how to create and use plugins within the Alakazam App.
+The Alakazam App supports plugins to extend its functionality. Plugins can be used to add new image manipulation features, integrate with external services, or customize the user interface. These are Alakazam plugins (a `plugin.yml` folder, in TypeScript). They are not the Rust Abra plugins in `packages/abra/plugins/*`, which are for CLI-type tools and are not exported through uniffi. See the [plugins document](./references/plugins.md) for information on how to create and use plugins within the Alakazam App.
 
 ## Bindings
 

@@ -31,7 +31,7 @@ type Viewport = [number, number, number, number];
 // The camera: the middle of the view as a point on the photo (0 to 1) and the zoom. It is kept in these terms, not as the part
 // of the photo that shows, because the box changes shape when a control opens: the same camera still points at the same place
 // (and zoom 1 is still the whole photo), where a stored viewport would show something else.
-type Camera = { x: number; y: number; zoom: number };
+type Camera = { x: number; y: number; scale: number };
 
 type Glide = { from: Camera; target: Camera; started: number; done: boolean };
 
@@ -40,7 +40,7 @@ type Glide = { from: Camera; target: Camera; started: number; done: boolean };
 const blend = (from: Camera, to: Camera, share: number): Camera => ({
   x: from.x + (to.x - from.x) * share,
   y: from.y + (to.y - from.y) * share,
-  zoom: from.zoom * Math.pow(to.zoom / from.zoom, share),
+  scale: from.scale * Math.pow(to.scale / from.scale, share),
 });
 
 const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -90,35 +90,34 @@ export function usePreviewCamera({
     previewRestFloor.next(Math.min(MIN_PREVIEW_ZOOM, MIN_SHOWN_SIZE / previewFit.value));
     if (!previewLimit.value) previewZoomFloor.next(previewRestFloor.value);
     const size = { width: Math.max(1, shown.width * fit), height: Math.max(1, shown.height * fit) };
-    const cameraOf = (zoom: number, move: { x: number; y: number }): Camera => ({
-      x: 0.5 - move.x / (zoom * size.width),
-      y: 0.5 - move.y / (zoom * size.height),
-      zoom,
+    const cameraOf = (scale: number, translate: { x: number; y: number }): Camera => ({
+      x: 0.5 - translate.x / (scale * size.width),
+      y: 0.5 - translate.y / (scale * size.height),
+      scale,
     });
     // The part of the photo (0 to 1) the box shows.
-    const viewportOf = ({ x, y, zoom }: Camera): Viewport => {
-      const width = box.width / (zoom * size.width);
-      const height = box.height / (zoom * size.height);
+    const viewportOf = ({ x, y, scale }: Camera): Viewport => {
+      const width = box.width / (scale * size.width);
+      const height = box.height / (scale * size.height);
       return [x - width / 2, y - height / 2, width, height];
     };
     // The zoom and pan that put the camera there.
-    const poseOf = ({ x, y, zoom }: Camera) => ({ zoom, x: -(x - 0.5) * zoom * size.width, y: -(y - 0.5) * zoom * size.height });
+    const poseOf = ({ x, y, scale }: Camera) => ({ scale, x: -(x - 0.5) * scale * size.width, y: -(y - 0.5) * scale * size.height });
     const base = () => baseViewRef.current;
 
-    // While a move is under way Vessel makes the photo's frames itself, so the values below must not push the camera around.
-    let gliding = false;
+    // While a move is under way Vessel makes the photo's frames itself, so the values below must not push the camera around. A move is
+    // under way exactly while it has a frame waiting (`glideFrame`), so that is the whole of its state.
     let glideFrame: number | null = null;
     const stopGlide = () => {
       if (glideFrame !== null) cancelAnimationFrame(glideFrame);
       glideFrame = null;
-      gliding = false;
     };
     const endInteraction = () => previewMoving.next(false);
     const subscription = combineLatest([previewScaleValue, previewTranslateValue])
       .pipe(auditTime(0, animationFrameScheduler)) // scale, x and y change one after another: send the camera once per frame
-      .subscribe(([zoom, move]) => {
-        if (gliding) return;
-        setViewports(viewportOf(cameraOf(zoom, move)), base());
+      .subscribe(([scale, translate]) => {
+        if (glideFrame !== null) return;
+        setViewports(viewportOf(cameraOf(scale, translate)), base());
       });
     // The gizmos follow the view that shows the photo as it is now (the live result when there is one), so a gizmo placed on the photo stays on
     // it through every zoom, move and turn, on every frame of a glide too. Gizmos that appear later (the preview makes them when it shows) start
@@ -129,18 +128,17 @@ export function usePreviewCamera({
     };
     subscription.add(editorGizmos$.subscribe(followCamera));
 
-    // While a turn glides, Vessel's tween turns the views and the outlines follow the same curve from here.
-    let turning = false;
+    // While a turn glides, Vessel's tween turns the views and the outlines follow the same curve from here. Like a move, a turn is under way
+    // exactly while it has a frame waiting.
     let turnFrame: number | null = null;
     const stopTurn = () => {
       if (turnFrame !== null) cancelAnimationFrame(turnFrame);
       turnFrame = null;
-      turning = false;
     };
     // Two fingers turn the photo on the GPU: the views take the angle (a frame at a time) and draw the photo turned.
     subscription.add(
       previewRotationValue.pipe(auditTime(0, animationFrameScheduler)).subscribe(angle => {
-        if (turning) return;
+        if (turnFrame !== null) return;
         setRotations(angle, base());
       }),
     );
@@ -148,7 +146,6 @@ export function usePreviewCamera({
       previewRotationGlide.subscribe(to => {
         stopTurn();
         const from = previewRotationValue.value;
-        turning = true;
         base()?.tweenRotation(to, PREVIEW_GLIDE_MS);
         editorPreview.view.value?.tweenRotation(to, PREVIEW_GLIDE_MS);
         const started = Date.now();
@@ -174,7 +171,7 @@ export function usePreviewCamera({
       stopGlide();
       const moved = (share: number) => {
         const pose = poseOf(blend(glide.from, glide.target, share));
-        previewScale.value.setValue(pose.zoom);
+        previewScale.value.setValue(pose.scale);
         previewTranslateX.value.setValue(pose.x);
         previewTranslateY.value.setValue(pose.y);
       };
@@ -185,7 +182,6 @@ export function usePreviewCamera({
         endInteraction();
         return;
       }
-      gliding = true;
       // The views ease in log space along the same path, over the time that is left.
       const target = viewportOf(glide.target);
       base()?.tweenViewport(...target, remaining);
@@ -228,11 +224,11 @@ export function usePreviewCamera({
     subscription.add(
       previewTouch.subscribe(event => {
         if (event.type !== 'grant') return;
-        if (turning) {
+        if (turnFrame !== null) {
           stopTurn();
           setRotations(previewRotationValue.value, base());
         }
-        const wasGliding = gliding;
+        const wasGliding = glideFrame !== null;
         stopGlide();
         endInteraction();
         glideRef.current = null;

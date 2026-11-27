@@ -11,6 +11,18 @@ import { debounceTime, filter } from 'rxjs/operators';
 export const aiProgress = new BehaviorSubject<Record<string, number | null>>({});
 export const aiProgress$ = aiProgress.asObservable();
 
+/** A task of the job has started. Its progress is not known until it reports (null), which is what a model that does not say stays at. */
+export const startAiTask = (task: string) => aiProgress.next({ ...aiProgress.value, [task]: null });
+/** How far a task has got, from 0 to 1. */
+export const reportAiTask = (task: string, share: number) => aiProgress.next({ ...aiProgress.value, [task]: share });
+/** A task has finished. It stays in the list, counted as done, until the whole job is done. */
+export const finishAiTask = (task: string) => aiProgress.next({ ...aiProgress.value, [task]: 1 });
+/** A task that failed or was cancelled did no work to count, so it takes itself off the bar. */
+export const dropAiTask = (task: string) => {
+  const { [task]: _dropped, ...others } = aiProgress.value;
+  aiProgress.next(others);
+};
+
 /** Optional text for the pending notice. Clear it with null to restore the generic AI message. */
 export type AiPendingNoticeText = { text: string; subText?: string; detail?: string };
 export const aiPendingNotice = new BehaviorSubject<AiPendingNoticeText | null>(null);

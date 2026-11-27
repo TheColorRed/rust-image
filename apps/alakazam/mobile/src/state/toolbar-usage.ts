@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BehaviorSubject } from 'rxjs';
 
 /** Each tool path and each category or section subtree uses this many recent selections. */
-export const TOOLBAR_USAGE_WINDOW = 50;
+const TOOLBAR_USAGE_WINDOW = 50;
 
 type UsageEntry = { plugin?: string; lastUsed: string[] };
 type ToolbarUsage = Record<string, UsageEntry>;

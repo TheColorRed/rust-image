@@ -10,6 +10,8 @@ mask = { workspace = true }
 ndarray = { workspace = true }
 rayon = { workspace = true }
 saphyr = { workspace = true }
+# Pure Rust (fancy-regex instead of the C Oniguruma), so it builds for Android and every other target.
+tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 ort = { version = "2.0.0-rc.13" }

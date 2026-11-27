@@ -8,6 +8,7 @@ import { colorEdges, halftone, median, surfaceBlur } from '@abra/core/filters';
 import { Image } from '@abra/core/image';
 import { Mask, type MaskLike } from '@abra/core/mask';
 import { type AbraImageLike } from '@alakazam/mobile';
+import { clamp } from '@/src/lib/utils/clamp';
 
 /** The size of the edge-keeping smoothing, as a share of the photo's shorter side, so the flat areas scale with the photo. */
 const SMOOTHING = 0.008;
@@ -87,11 +88,11 @@ const comicPalette = () => {
 export const FROM_PHOTO = -1;
 
 /** The setting of dots that have not been given a color: they start as a vivid relative of the color they are on (see `vividRelativeTo`). */
-export const VIVID_RELATIVE = -1;
+const VIVID_RELATIVE = -1;
 
 /** The color at a place in `POP_ART_COLORS`. It is kept for good, so it is not freed with what an effect makes. */
-export const popArtColor = (choice: number): ColorLike =>
-  comicPalette().colors[POP_ART_COLORS[Math.max(0, Math.min(POP_ART_COLORS.length - 1, Math.round(choice)))].place];
+const popArtColor = (choice: number): ColorLike =>
+  comicPalette().colors[POP_ART_COLORS[clamp(Math.round(choice), 0, POP_ART_COLORS.length - 1)].place];
 
 /** What `vividRelativeTo` found for each color, kept for good. */
 const vividRelative = new Map<number, ColorLike | undefined>();

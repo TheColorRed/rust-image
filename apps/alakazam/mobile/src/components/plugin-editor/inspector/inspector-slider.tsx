@@ -6,6 +6,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { InspectorNumberField } from './inspector-number-field';
 import { InspectorRow } from './inspector-row';
+import { clamp } from '@/src/lib/utils/clamp';
 
 /** How long a slider that rebuilds must be still before the plugin is run again. */
 const REBUILD_DELAY_MS = 200;
@@ -71,7 +72,7 @@ export const InspectorSlider = memo(function InspectorSlider({
       settle.current = setTimeout(() => pluginEditorRebuild.next(), REBUILD_DELAY_MS);
     }
   };
-  const limit = (typed: number) => Math.min(max, Math.max(min, typed));
+  const limit = (typed: number) => clamp(typed, min, max);
 
   // The name is the row's, and the numbers are the fields at the ends, so the slider draws only its track.
   return (

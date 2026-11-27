@@ -8,9 +8,10 @@ import { useOwning } from '@/src/lib/native/native-handles';
 import { PanResponder, PixelRatio, StyleSheet, View } from 'react-native';
 import { areaTarget, type AreaTarget, type DrawnPoint } from '@/src/state/draw-area';
 import { editorGizmos, editorGizmos$ } from '@/src/state/gizmos';
-import { computePreviewImagePoint } from '@/src/lib/editor/preview-coordinates';
+import { clampPreviewImagePoint } from '@/src/lib/editor/preview-coordinates';
 import { currentImage } from '@/src/state/session';
-import { previewBox, previewDrawing, previewRotationValue, previewScaleValue, previewTranslateValue } from '@/src/state/gestures';
+import { claimPreviewFingers, previewBox, previewRotationValue, previewScaleValue, previewTranslateValue } from '@/src/state/gestures';
+import { clamp } from '@/src/lib/utils/clamp';
 
 export interface DrawAreaOverlayProps {
   /** The name of the outline on the gizmos layer while it is drawn. Tools that can be open together need different names. */
@@ -47,9 +48,9 @@ export function DrawAreaOverlay({ gizmo, opacity = 0.7, minShare = 0.002, onDraw
     [opacity],
   );
   useEffect(() => {
-    previewDrawing.next(true);
+    const giveBack = claimPreviewFingers('draw-area');
     return () => {
-      previewDrawing.next(false);
+      giveBack();
       gizmos?.remove(gizmo);
     };
   }, [gizmos, gizmo]);
@@ -66,7 +67,7 @@ export function DrawAreaOverlay({ gizmo, opacity = 0.7, minShare = 0.002, onDraw
       const box = previewBox.value;
       const x = event.nativeEvent.pageX - origin.x;
       const y = event.nativeEvent.pageY - origin.y;
-      return box ? { x: Math.min(Math.max(x, 0), box.width), y: Math.min(Math.max(y, 0), box.height) } : { x, y };
+      return box ? { x: clamp(x, 0, box.width), y: clamp(y, 0, box.height) } : { x, y };
     };
     const finish = () => {
       const loop = points.current;
@@ -111,18 +112,10 @@ function inPhoto(screenPoints: readonly DrawnPoint[]) {
   if (!image || !box || screenPoints.length < 3) return null;
   const width = image.width();
   const height = image.height();
+  const view = { box, scale: previewScaleValue.value, translate: previewTranslateValue.value, rotation: previewRotationValue.value };
   const points: DrawnPoint[] = [];
   for (const point of screenPoints) {
-    const inImage = computePreviewImagePoint(
-      width,
-      height,
-      box,
-      previewScaleValue.value,
-      previewTranslateValue.value,
-      point,
-      previewRotationValue.value,
-      true,
-    );
+    const inImage = clampPreviewImagePoint({ width, height }, view, point);
     if (inImage) points.push(inImage);
   }
   return points.length < 3 ? null : { points, image: { width, height } };

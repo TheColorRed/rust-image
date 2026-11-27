@@ -52,3 +52,25 @@ test('building does not free anything when `make` itself throws, because there i
     /could not make it/,
   );
 });
+
+test('replacing a handle publishes the new one before it frees the old one, and never frees one that is put back', () => {
+  const old = handle();
+  const next = handle();
+  const seen = [];
+  const subject = {
+    value: old,
+    next(value) {
+      // What a subscriber sees when it is told: the old handle must still be alive then.
+      seen.push({ value, oldFreed: old.freed });
+      this.value = value;
+    },
+  };
+  handles.replaceHandle(subject, next);
+  assert.equal(subject.value, next);
+  assert.deepEqual(seen, [{ value: next, oldFreed: 0 }], 'subscribers were told while the old handle was still alive');
+  assert.equal(old.freed, 1, 'and it is freed after');
+  handles.replaceHandle(subject, next);
+  assert.equal(next.freed, 0, 'putting the same handle back does not free it');
+  handles.replaceHandle(subject, null);
+  assert.equal(next.freed, 1);
+});

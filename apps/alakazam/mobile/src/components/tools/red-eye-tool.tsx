@@ -16,8 +16,7 @@ import { aiModelsRequested } from '@/src/state/ai-models';
 import { redEyeAutoRequested$ } from '@/src/state/commands';
 import { isRedEyeToolFocused } from '@/src/state/edits';
 import { previewBox, previewPressed$, previewRotationValue, previewScaleValue, previewTranslateValue } from '@/src/state/gestures';
-import { historyReady } from '@/src/state/project-session';
-import { busy, currentImage } from '@/src/state/session';
+import { currentImage, sessionPhase, setBusy } from '@/src/state/session';
 
 /**
  * What the tool last had to say, such as that a tap found no red-eye. It is shown in the controls and clears itself, because
@@ -69,7 +68,7 @@ export function RedEyeToolController() {
       flushFullReplay();
       const image = currentImage.value;
       // Until the history is built the image is a project's saved picture, and a fix made on it would be lost.
-      if (!image || !historyReady.value) return;
+      if (!image || sessionPhase.value.kind !== 'ready') return;
       try {
         const pluginResult = await applyPluginToolAsync(RED_EYE_TOOL_KEY, change);
         const fixed = pluginResult.handled ? pluginResult.result === true : await applyRedEyeStepAsync(image, change);
@@ -85,13 +84,13 @@ export function RedEyeToolController() {
     };
 
     const runAuto = () => {
-      busy.next(true);
+      setBusy('red-eye', true);
       // Let the spinner draw before the models start, which hold up the screen for a moment.
       setTimeout(async () => {
         try {
           await fix({ type: 'red-eye-auto' }, 'No red-eye found. Tap each eye to fix it yourself.');
         } finally {
-          busy.next(false);
+          setBusy('red-eye', false);
         }
       }, 50);
     };
@@ -102,13 +101,9 @@ export function RedEyeToolController() {
         const image = currentImage.value;
         if (!isRedEyeToolFocused() || !box || !image) return;
         const point = computePreviewImagePoint(
-          image.width(),
-          image.height(),
-          box,
-          previewScaleValue.value,
-          previewTranslateValue.value,
+          { width: image.width(), height: image.height() },
+          { box, scale: previewScaleValue.value, translate: previewTranslateValue.value, rotation: previewRotationValue.value },
           event,
-          previewRotationValue.value,
         );
         if (!point) return;
         fix({ type: 'red-eye', ...point }, 'No red-eye found there. Tap closer to the red pupil, or pinch to zoom in and tap again.');

@@ -22,8 +22,8 @@
     "./gradient": "./entries/gradient.ts",
     "./image": "./entries/image.ts",
     "./mask": "./entries/mask.ts",
-    "./particles": "./entries/particles.ts",
     "./sprites": "./entries/sprites.ts",
+    "./table": "./entries/table.ts",
     "./tools": "./entries/tools.ts",
     "./transform": "./entries/transform.ts",
     "./typography": "./entries/typography.ts"

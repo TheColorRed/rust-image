@@ -5,12 +5,14 @@ use std::io::BufReader;
 
 /// Reads a GIF file and returns the first frame's image data
 pub fn read_gif(p_file: impl Into<String>) -> Result<Image, String> {
-  let p_file = p_file.into();
-  let p_file = File::open(p_file).map_err(|e| e.to_string())?;
-  let decoder = DecodeOptions::new();
+  let p_file = File::open(p_file.into()).map_err(|e| e.to_string())?;
   // Wrap in a buffered reader to reduce syscalls
-  let reader = BufReader::with_capacity(1 << 20, p_file); // 1 MiB
-  let mut decoder = decoder.read_info(reader).map_err(|e| e.to_string())?;
+  decode_gif(BufReader::with_capacity(1 << 20, p_file)) // 1 MiB
+}
+
+/// Decodes the first frame of GIF data from any reader (a file, or bytes held in memory).
+pub fn decode_gif(p_reader: impl std::io::Read) -> Result<Image, String> {
+  let mut decoder = DecodeOptions::new().read_info(p_reader).map_err(|e| e.to_string())?;
 
   // Decode the first frame
   let frame = decoder.read_next_frame().map_err(|e| e.to_string())?.ok_or("No frames in GIF")?;

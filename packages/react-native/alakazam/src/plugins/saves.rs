@@ -15,6 +15,9 @@ use crate::AbraError;
 /// The most a save may hold. A save is a description of something, not a picture.
 const MAX_BYTES: usize = 5 * 1024 * 1024;
 
+/// The most a file imported as a save may hold: a picture of a sprite, not a photo.
+const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
 /// Where the saves are on this device: a folder beside the plugins folder.
 fn saves_dir() -> PathBuf {
   plugins_dir().with_file_name("abra-plugin-saves")
@@ -87,6 +90,30 @@ pub fn plugin_save_write(plugin_id: String, name: String, text: String) -> Resul
   fs::rename(&part, &file).map_err(|e| invalid(format!("Cannot keep the save {name} of {plugin_id}: {e}")))
 }
 
+/// Copies the file at `source` (a path, or a `file://` address) into the plugin's saves under `name`, for a save that is not text, such as a
+/// sprite a person picked. The copy is written to a `.part` file and renamed into place like a text save.
+#[uniffi::export]
+pub fn plugin_save_import(plugin_id: String, name: String, source: String) -> Result<(), AbraError> {
+  let source = source.strip_prefix("file://").unwrap_or(&source);
+  let length = fs::metadata(source).map_err(|e| invalid(format!("Cannot read {source}: {e}")))?.len();
+  if length > MAX_FILE_BYTES {
+    return Err(invalid(format!("{source} is {length} bytes, and a saved file can hold at most {MAX_FILE_BYTES}")));
+  }
+  let file = save_path(&plugin_id, &name)?;
+  let folder = plugin_folder(&plugin_id)?;
+  fs::create_dir_all(&folder).map_err(|e| invalid(format!("Cannot make the saves folder of {plugin_id}: {e}")))?;
+  let part = file.with_file_name(format!("{name}.part"));
+  fs::copy(source, &part).map_err(|e| invalid(format!("Cannot copy {source} into the saves of {plugin_id}: {e}")))?;
+  fs::rename(&part, &file).map_err(|e| invalid(format!("Cannot keep the save {name} of {plugin_id}: {e}")))
+}
+
+/// Where a save is on the device, for the library to read it as a file (an image, say), or nothing when there is no save with that name.
+#[uniffi::export]
+pub fn plugin_save_path_of(plugin_id: String, name: String) -> Result<Option<String>, AbraError> {
+  let file = save_path(&plugin_id, &name)?;
+  Ok(file.is_file().then(|| file.to_string_lossy().into_owned()))
+}
+
 /// Removes a save. It does nothing when there is none with that name.
 #[uniffi::export]
 pub fn plugin_save_remove(plugin_id: String, name: String) -> Result<(), AbraError> {
@@ -153,6 +180,22 @@ mod tests {
     let id = fresh("tests.saves-big");
     assert!(plugin_save_write(id.clone(), "big".into(), "x".repeat(MAX_BYTES + 1)).is_err());
     assert_eq!(plugin_save_list(id).unwrap(), Vec::<String>::new());
+  }
+
+  #[test]
+  fn a_file_is_imported_as_a_save_and_found_by_its_path() {
+    let id = fresh("tests.saves-import");
+    let source = std::env::temp_dir().join("abra-saves-import-source.bin");
+    fs::write(&source, [1u8, 2, 3, 255]).unwrap();
+    assert_eq!(plugin_save_path_of(id.clone(), "Sprite 1.png".into()).unwrap(), None);
+    plugin_save_import(id.clone(), "Sprite 1.png".into(), source.to_string_lossy().into_owned()).unwrap();
+    let path = plugin_save_path_of(id.clone(), "Sprite 1.png".into()).unwrap().unwrap();
+    assert_eq!(fs::read(path).unwrap(), vec![1u8, 2, 3, 255]);
+    assert_eq!(plugin_save_list(id.clone()).unwrap(), vec!["Sprite 1.png".to_string()]);
+    assert!(plugin_save_import(id.clone(), "../x".into(), source.to_string_lossy().into_owned()).is_err());
+    assert!(plugin_save_import(id.clone(), "Gone.png".into(), "no-such-file".into()).is_err());
+    let _ = fs::remove_file(source);
+    let _ = fs::remove_dir_all(saves_dir().join(&id));
   }
 
   #[test]

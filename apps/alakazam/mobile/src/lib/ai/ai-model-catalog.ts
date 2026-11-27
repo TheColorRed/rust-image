@@ -49,8 +49,17 @@ export const pluginsToRemove = (ids: readonly string[]) => {
   return ordered.map(id => byId.get(id)).filter((plugin): plugin is (typeof plugins)[number] => plugin !== undefined);
 };
 
-/** Deletes an already-confirmed plugin removal plan and reloads active contributions once. */
+/**
+ * Deletes an already-confirmed plugin removal plan and reloads active contributions once. Fails, deleting nothing, when the plan takes a
+ * required plugin with it (deleting a plugin also deletes the plugins that depend on it), because the app needs those on every device.
+ */
 export const deletePlugins = (ids: readonly string[]) => {
+  const required = new Set([
+    ...aiModelList.value.flatMap(model => (model.required && model.source.type === 'plugin' ? [model.source.pluginId] : [])),
+    ...pluginList.value.filter(plugin => plugin.required).map(plugin => plugin.id),
+  ]);
+  const needed = ids.filter(id => required.has(id));
+  if (needed.length > 0) throw new Error(`The app needs ${needed.join(', ')} on every device, so it cannot be deleted.`);
   for (const id of ids) deletePlugin(id);
   loadPlugins();
   pruneToolbarUsage(toolbarPathsFor(EDIT_SECTIONS));
@@ -58,6 +67,25 @@ export const deletePlugins = (ids: readonly string[]) => {
 
 /** The catalog of AI models. The app owns it: the native side is only told about one model at a time. */
 const MODEL_CATALOG_URL = 'https://alakazam-image-editor.s3.us-east-1.amazonaws.com/plugins/catalog.yml';
+
+/** Where the plugins the Alakazam team publishes are. Only a plugin from here can be required. */
+const OFFICIAL_PLUGINS = 'https://alakazam-image-editor.s3.us-east-1.amazonaws.com/plugins/authors/alakazam/';
+
+/**
+ * Whether the catalog makes a plugin required: installed on every device without asking, and not deletable (see `required-models`). Only
+ * `required: true` on a catalog entry counts, and only for the team's own plugins (an `alakazam.` id, with its manifest and archive under
+ * `OFFICIAL_PLUGINS`), so no other developer's plugin can make itself required. A plugin's own `plugin.yml` cannot say it.
+ */
+const requiredByCatalog = (item: Record<string, unknown>): boolean => {
+  if (item.required !== true) return false;
+  const official =
+    typeof item.id === 'string' &&
+    item.id.startsWith('alakazam.') &&
+    String(item.uri).startsWith(OFFICIAL_PLUGINS) &&
+    String(item.archive_uri).startsWith(OFFICIAL_PLUGINS);
+  if (!official) devWarn('plugins', "only the Alakazam team's own plugins can be required; ignoring `required` on", String(item.id));
+  return official;
+};
 
 /** The download size of each model file, asked of the server once. */
 const downloadSizes = new Map<string, number>();
@@ -99,11 +127,6 @@ export const syncAiModels = () => {
 /** Installs a plugin that adds no model, with the plugins it depends on, telling `listener` how far it has got from 0 to 1. */
 export const downloadPlugin = (plugin: PluginListing, listener: { update: (progress: number) => void }): Promise<void> =>
   installPluginWithDependencies(plugin.id, listener);
-
-/** Deletes a plugin that adds no model and, after confirmation, its installed dependents. */
-export const deletePluginListing = (plugin: PluginListing, ids = [plugin.id]): void => {
-  deletePlugins(ids);
-};
 
 /** The plugins the catalog lists, by id. It is the lookup that finds a plugin's dependencies. Filled by every read of the catalog. */
 const catalogPlugins = new Map<string, CatalogPlugin>();
@@ -224,6 +247,7 @@ export const refreshAiModels = async (): Promise<AiModelListing[]> => {
         title: text('title'),
         description: typeof item.description === 'string' ? item.description : '',
         enabled: item.enabled !== false,
+        required: false,
         subjects: category('subject'),
         kinds: category('kind'),
         source,
@@ -295,6 +319,7 @@ const pluginModels = async (item: Record<string, unknown>, addons: PluginListing
   if (item.id !== manifest.id) throw new Error(`The catalog lists ${manifestUrl} as ${String(item.id)}, but it is ${manifest.id}.`);
   const bytes = await sizeOf(archiveUrl);
   pluginBytes.set(manifestUrl, bytes);
+  const required = requiredByCatalog(item);
   const source: AiModelSource = {
     type: 'plugin',
     pluginId: manifest.id,
@@ -315,6 +340,7 @@ const pluginModels = async (item: Record<string, unknown>, addons: PluginListing
       author: source.author,
       version: source.version,
       enabled: item.enabled !== false,
+      required,
       manifestUrl,
       manifestSha256: source.manifestSha256,
       archiveUrl: source.archiveUrl,
@@ -328,6 +354,7 @@ const pluginModels = async (item: Record<string, unknown>, addons: PluginListing
     title: String(model.title ?? model.id),
     description: typeof model.description === 'string' ? model.description : '',
     enabled: item.enabled !== false,
+    required,
     subjects: strings(model.subjects),
     kinds: strings(model.capabilities),
     source,

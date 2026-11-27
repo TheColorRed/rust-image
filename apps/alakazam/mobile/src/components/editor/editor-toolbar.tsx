@@ -23,6 +23,7 @@ import { useTheme } from '@/src/lib/ui/theme';
 import { closeRequested, closeRequested$ } from '@/src/state/commands';
 import { timeline$ } from '@/src/state/history';
 import { adjustments, appliedActions } from '@/src/state/edits';
+import { sessionBaseImage } from '@/src/state/session';
 
 export interface EditorToolbarProps {
   photo?: EditablePhoto;
@@ -34,17 +35,17 @@ export interface EditorToolbarProps {
 /** The buttons floating over the photo: close on the left, and on the right the photo's information and the reset of the edits. */
 export function EditorToolbar({ photo, onClose, title, rightActions }: EditorToolbarProps) {
   // A reopened project restores its recipe but not its undo timeline. Include the live edit state
-  // so Reset remains available for saved adjustments and actions after reopening.
+  // so Reset remains available for saved adjustments and actions after reopening, and the saved base: the picture a
+  // step that changed pixels left (a generated or removed object, a healed blemish, a crop), which no recipe holds.
   const hasTimelineEdits = useObservable(timeline$, { entries: [], cursor: 0 }).entries.length > 0;
   const hasAdjustmentEdits = Object.keys(useObservable(adjustments, {})).length > 0;
   const hasActionEdits = useObservable(appliedActions, []).length > 0;
-  const hasEdits = hasTimelineEdits || hasAdjustmentEdits || hasActionEdits;
+  const hasSavedBase = useObservable(sessionBaseImage, sessionBaseImage.value) !== null;
+  const hasEdits = hasTimelineEdits || hasAdjustmentEdits || hasActionEdits || hasSavedBase;
   const { colors } = useTheme();
-  const [infoOpen, setInfoOpen] = useState(false);
-  const [presetsOpen, setPresetsOpen] = useState(false);
-  const [developerOpen, setDeveloperOpen] = useState(false);
+  // The dialog that is open, if any. Only one can be, so it is one value and not a flag for each.
+  const [dialog, setDialog] = useState<'save' | 'presets' | 'info' | 'developer' | null>(null);
   const [sharing, setSharing] = useState(false);
-  const [saveOpen, setSaveOpen] = useState(false);
   const exportItems = useMemo(
     () => photo ? [{ id: 'editor-photo', uri: photo.uri, name: photo.fileName ?? photo.project?.name ?? 'photo.jpg' }] : [],
     [photo?.fileName, photo?.project?.name, photo?.uri],
@@ -73,7 +74,7 @@ export function EditorToolbar({ photo, onClose, title, rightActions }: EditorToo
         {photo ? <Pressable
           accessibilityLabel="Save to device"
           style={styles.iconButton}
-          onPress={() => setSaveOpen(true)}
+          onPress={() => setDialog('save')}
           hitSlop={8}
         >
           <Save color={overlayIconColor} size={22} />
@@ -92,14 +93,14 @@ export function EditorToolbar({ photo, onClose, title, rightActions }: EditorToo
         >
           <Share2 color={overlayIconColor} size={22} />
         </Pressable> : null}
-        {photo ? <Pressable accessibilityLabel="Presets" style={styles.iconButton} onPress={() => setPresetsOpen(true)} hitSlop={8}>
+        {photo ? <Pressable accessibilityLabel="Presets" style={styles.iconButton} onPress={() => setDialog('presets')} hitSlop={8}>
           <Library color={overlayIconColor} size={22} />
         </Pressable> : null}
-        {photo ? <Pressable accessibilityLabel="Photo information" style={styles.iconButton} onPress={() => setInfoOpen(true)} hitSlop={8}>
+        {photo ? <Pressable accessibilityLabel="Photo information" style={styles.iconButton} onPress={() => setDialog('info')} hitSlop={8}>
           <CircleQuestionMark color={overlayIconColor} size={22} />
         </Pressable> : null}
         {__DEV__ ? (
-          <Pressable accessibilityLabel="Developer" style={styles.iconButton} onPress={() => setDeveloperOpen(true)} hitSlop={8}>
+          <Pressable accessibilityLabel="Developer" style={styles.iconButton} onPress={() => setDialog('developer')} hitSlop={8}>
             <Bug color={overlayIconColor} size={22} />
           </Pressable>
         ) : null}
@@ -128,13 +129,13 @@ export function EditorToolbar({ photo, onClose, title, rightActions }: EditorToo
           </Pressable>
         ) : null}
       </ScrollView>
-      {photo ? <ImageInfoDialog photo={photo} visible={infoOpen} onClose={() => setInfoOpen(false)} /> : null}
-      {__DEV__ ? <DeveloperDialog visible={developerOpen} onClose={() => setDeveloperOpen(false)} /> : null}
-      <PresetDialog visible={presetsOpen} onClose={() => setPresetsOpen(false)} />
+      {photo ? <ImageInfoDialog photo={photo} visible={dialog === 'info'} onClose={() => setDialog(null)} /> : null}
+      {__DEV__ ? <DeveloperDialog visible={dialog === 'developer'} onClose={() => setDialog(null)} /> : null}
+      <PresetDialog visible={dialog === 'presets'} onClose={() => setDialog(null)} />
       {photo ? <ExportDialog
         items={exportItems}
-        visible={saveOpen}
-        onClose={() => setSaveOpen(false)}
+        visible={dialog === 'save'}
+        onClose={() => setDialog(null)}
         onSaveImage={saveCurrentPhoto}
       /> : null}
     </View>

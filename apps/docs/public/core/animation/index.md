@@ -23,22 +23,24 @@ let (x, y) = motion.at(&mover, 0.5);
 
 ## Impulse and Schedule
 
-`Impulse` throws things when they are born: a speed picked from a range, in a direction within a spread either side of an angle (0 is up, 90 is right), or straight out from the point they move around. `impulse.velocity_many(..)` does many in one call.
+`Impulse` throws things when they are born: a speed picked from a range, in a direction within a spread either side of an angle (0 is up, 90 is right), or straight out from the point they move around. `impulse.velocity_many(..)` does many in one call. `Mover::from_table` makes the movers of a `Table` (the mover fields of `MEMBER_FIELDS`).
 
 `Schedule` says when things are born and how long each lives, over time in seconds: a steady `rate` a second, `bursts` of many at once, a `delay`, and a lifetime picked from a range. It can run once or go round and round. Things are numbered, bursts first, and `schedule.age(index, time, pick)` says how far through its life a thing is, or that it is not alive then.
 
 ## Ensemble
 
-An `Ensemble` is many things that live and end together. It holds where each starts, what it picked at random, and the ranges (size, opacity, rotation, hue) and the color its life follows. `ensemble.evaluate(progress)` says how every one looks at a moment, as lists of numbers, with the members of one ensemble worked out on all the cores:
+An `Ensemble` is many things that live and end together. It is made from a [`Table`](../utilities#tables) with a row for each member, read by field name (`MEMBER_FIELDS`): where it starts (`born_x`, `born_y`, the only fields every table has), the point it turns around (`center_x`, `center_y`), its start speed (`speed_x`, `speed_y`), what it picked at random (`velocity_x_pick`, `size_pick`, `opacity_pick` and so on), where it falls in a loop (`phase`, `spread`) and the four of a start color (`red`, `green`, `blue`, `alpha`, all or none). A field a table leaves out has its default. Add the ranges (size, opacity, rotation, hue) and the color its life follows. `ensemble.evaluate(progress)` says how every one looks at a moment, as tables, with the members of one ensemble worked out on all the cores:
 
-- a **pose** for each member: `x`, `y`, `size`, `opacity`, `red`, `green`, `blue`, `rotation`, where it started, how much longer than wide it is (`stretch`) and which `frame` it is on;
-- a **history** for each member that has moved: the pose at earlier ages along its path (a trail is drawn from it).
+- a **pose** for each member, a row of a table with the fields `x`, `y`, `size`, `opacity`, `red`, `green`, `blue`, `rotation`, `born_x`, `born_y`, `stretch` (how much longer than wide it is) and `frame`;
+- a **history** for each member that has moved: its places at earlier ages along its path, a row of a table with the fields `x`, `y`, `size`, `opacity`, `red`, `green`, `blue` and `trail` (which history the place belongs to).
+
+The fields are named as the sprite renderer reads them, so `Sprites::add_sprites(&run.poses, ..)` and `add_trails(&run.points, ..)` draw a frame as it is.
 
 The look of a member can follow how fast it goes (`SpeedResponse`: a size multiplier and a rotation as curves, and a color table, over a range of speeds), be changed by noise where it is (`PoseNoise`: size and rotation), be stretched along the way it goes (`with_velocity_stretch`, which also turns it that way), and step through the frames of a sheet over its life (`with_frames`).
 
 Members can be given a `Schedule` so they last over time (`evaluate` then takes seconds), and other ensembles can start from them once they are old enough (`with_child`). Each ensemble has a `tag`, a whole number that comes back on every run it makes, so whoever draws can tell where each came from.
 
-The particle system uses it: its `Swarm` turns an `Ensemble`'s poses and histories into sprites and trails.
+The Abra particle system (`packages/abra/plugins/particle-system`, for tools that call it from plain Rust) uses it: its `Swarm` hands an `Ensemble`'s poses and histories to the sprite renderer. The Alakazam Particle Maker, an Alakazam plugin, does the same through the bindings with its own code.
 
 ## Related
 

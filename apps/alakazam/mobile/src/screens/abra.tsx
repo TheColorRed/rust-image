@@ -1,6 +1,6 @@
 import { autoTone, brightness, contrast, grayscale, invert } from '@abra/core/adjustments';
 import { gaussianBlur, sharpen } from '@abra/core/filters';
-import { type Image as AbraPixels, type ImageLike } from '@abra/core/image';
+import { type ImageLike } from '@abra/core/image';
 import { AbraImage } from '@alakazam/mobile';
 import { useEffect, useRef, useState } from 'react';
 import { Button, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
@@ -34,7 +34,7 @@ export default function AbraScreen() {
   const [status, setStatus] = useState<string | null>(null);
   // The working image lives in Rust at full resolution; only screen-sized previews cross into JS.
   const imageRef = useRef<AbraImage | null>(null);
-  const [revision, setRevision] = useState(0);
+  const [, setRevision] = useState(0);
   const session = useLiveSession(source ? imageRef.current : null);
   /** Shows what a tool makes of the photo over the preview. */
   const preview = (tool: (photo: ImageLike) => void) => {

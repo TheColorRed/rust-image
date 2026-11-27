@@ -5,12 +5,21 @@ use std::fs::File;
 
 /// Writes the image data to a GIF file
 pub fn write_gif(p_file: impl Into<String>, p_image: &Image, p_options: &Option<WriterOptions>) -> Result<(), String> {
-  let p_file = p_file.into();
+  let file_handle = File::create(p_file.into()).map_err(|e| e.to_string())?;
+  write_gif_to(file_handle, p_image, p_options)
+}
 
-  let file_handle = File::create(p_file).map_err(|e| e.to_string())?;
+/// Encodes the image as GIF bytes.
+pub fn encode_gif(p_image: &Image, p_options: &Option<WriterOptions>) -> Result<Vec<u8>, String> {
+  let mut bytes = Vec::new();
+  write_gif_to(&mut bytes, p_image, p_options)?;
+  Ok(bytes)
+}
+
+fn write_gif_to(p_out: impl std::io::Write, p_image: &Image, p_options: &Option<WriterOptions>) -> Result<(), String> {
   let (width, height) = p_image.dimensions::<u16>();
 
-  let mut encoder = Encoder::new(file_handle, width, height, &[]).map_err(|e| e.to_string())?;
+  let mut encoder = Encoder::new(p_out, width, height, &[]).map_err(|e| e.to_string())?;
 
   // Set repeat to loop infinitely by default
   encoder.set_repeat(Repeat::Infinite).map_err(|e| e.to_string())?;

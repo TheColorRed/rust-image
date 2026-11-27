@@ -5,6 +5,7 @@ use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
 pub mod adjustments;
+pub mod ai;
 pub mod apply_options;
 pub mod area;
 pub mod color;

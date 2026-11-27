@@ -12,6 +12,7 @@ pub use crate::abra_core::WriterOptions;
 pub use crate::abra_core::image::image_ext::*;
 pub use crate::abra_core::{BlendMode, Color, ColorStat, Harmony, Palette};
 pub use crate::abra_core::{Channel, Channels};
+pub use crate::abra_core::Table;
 
 // Commonly used transform traits (brought into prelude for ergonomics)
 pub use crate::abra_core::{Transform, transform};

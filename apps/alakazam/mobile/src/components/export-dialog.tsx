@@ -22,6 +22,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useObservable } from 'react-rx';
+import { sleep } from '@/src/lib/utils/sleep';
 
 export interface ExportDialogItem {
   id: string;
@@ -75,7 +76,7 @@ export function ExportDialog({
         setSavedCount(saved);
       }
       // Keep the 100% state visible briefly before closing the dialog.
-      await new Promise(resolve => setTimeout(resolve, 350));
+      await sleep(350);
       onClose();
       Alert.alert(
         'Export complete',

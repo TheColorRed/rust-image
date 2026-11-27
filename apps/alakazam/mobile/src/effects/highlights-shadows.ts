@@ -1,4 +1,4 @@
-import { type HighlightsShadows, highlightsShadows as toneAdjustment } from '@abra/core/adjustments';
+import { highlightsShadows as toneAdjustment } from '@abra/core/adjustments';
 import { ImageLike } from '@abra/core/image';
 import { release } from '@/src/lib/native/native-handles';
 

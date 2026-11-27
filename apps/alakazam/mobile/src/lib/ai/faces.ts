@@ -7,12 +7,12 @@ import { personIn } from '@/src/lib/ai/analysis';
 import { missingModels } from '@/src/lib/ai/ai-model-availability';
 
 import { owning, release } from '@/src/lib/native/native-handles';
-import { aiProgress, aiProgress$ } from '@/src/state/ai-progress';
+import { aiProgress, aiProgress$, dropAiTask, finishAiTask, reportAiTask, startAiTask } from '@/src/state/ai-progress';
 import { faceBoxes, people } from '@/src/state/analysis';
 
 export const PERSON_DETECTION = 'person-detection';
-export const FACE_PARSING = 'face-parsing';
-export const FACE_LANDMARKS = 'face-landmarks';
+const FACE_PARSING = 'face-parsing';
+const FACE_LANDMARKS = 'face-landmarks';
 /** The AI models that finding a face needs, by role. */
 export const FACE_MODELS = [PERSON_DETECTION, FACE_PARSING, FACE_LANDMARKS] as const;
 /** The skin model's role. It also finds the hair, over the whole photo and not only near a face. */
@@ -55,7 +55,7 @@ const loading: Record<string, Promise<LoadedAiModel | undefined>> = {};
 /**
  * Loads the model on a native worker thread. There is intentionally no synchronous model accessor.
  */
-export const modelAsync = (role: string): Promise<LoadedAiModel | undefined> => {
+const modelAsync = (role: string): Promise<LoadedAiModel | undefined> => {
   if (models[role]) return Promise.resolve(models[role]);
   return (loading[role] ??= loadAiModelAsync(role)
     .then(loaded => (models[role] = loaded))
@@ -67,13 +67,13 @@ export const modelAsync = (role: string): Promise<LoadedAiModel | undefined> => 
  * Frees a model by its role, and with it the memory it holds (a large model keeps gigabytes of working memory after a run). It is loaded
  * again by `modelAsync` the next time it is wanted.
  */
-export const unloadModel = (role: string): void => {
+const unloadModel = (role: string): void => {
   release(models[role]);
   delete models[role];
 };
 
 /** Frees every model, in this file and in the library, and the memory they hold. Each is loaded again the next time it is used. */
-export const unloadAllModels = (): void => {
+const unloadAllModels = (): void => {
   Object.keys(models).forEach(unloadModel);
   unloadAiModels();
 };
@@ -127,16 +127,16 @@ export async function* findFacesAsync(photo: ImageLike, keep: <V>(value: V) => V
   const landmarker = await modelAsync(FACE_LANDMARKS);
   if (!people || !parser || !landmarker) return;
   const run = async (loaded: NonNullable<typeof people>, image: ImageLike) =>
-    keep(await runAiModelAsync(loaded, image as Parameters<typeof runAiModelAsync>[1]));
+    keep(await runAiModelAsync(loaded, image));
 
   // The bar under the photo: moving while the people are found, then how many of them have been looked at.
-  aiProgress.next({ ...aiProgress.value, faces: null });
+  startAiTask('faces');
   let failed = false;
   try {
     const frame = rectNew({ x: 0, y: 0 }, { width: photo.width(), height: photo.height() });
     const found = (await run(people, photo)).instances();
     for (const [index, person] of found.entries()) {
-      aiProgress.next({ ...aiProgress.value, faces: index / found.length });
+      reportAiTask('faces', index / found.length);
       const body = keep(person).bounds();
 
       for (const fraction of HEAD_SQUARES) {
@@ -171,8 +171,8 @@ export async function* findFacesAsync(photo: ImageLike, keep: <V>(value: V) => V
     throw error;
   } finally {
     // A search that failed did no work to count, so it leaves nothing on the bar.
-    const { faces: _earlier, ...others } = aiProgress.value;
-    aiProgress.next(failed ? others : { ...aiProgress.value, faces: 1 });
+    if (failed) dropAiTask('faces');
+    else finishAiTask('faces');
   }
 }
 
@@ -230,7 +230,7 @@ export const findFaceBoxes = (photo: ImageLike): Promise<void> => {
           const landmarker = await modelAsync(FACE_LANDMARKS);
           if (wider && landmarker) {
             const again = keep(
-              await runAiModelAsync(landmarker, keep(mine.cropped(wider.x, wider.y, wider.width, wider.height)) as Parameters<typeof runAiModelAsync>[1]),
+              await runAiModelAsync(landmarker, keep(mine.cropped(wider.x, wider.y, wider.width, wider.height))),
             ).landmarks();
             if (again.presence >= MIN_FACE_PRESENCE) ({ x, y, side } = bounds(again, wider));
           }

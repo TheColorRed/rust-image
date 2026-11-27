@@ -5,6 +5,7 @@ export const thermalControl = {
   kind: 'slider',
   key: 'action-thermal',
   label: 'Thermal',
+  examples: ['thermal', 'heat map look', 'thermal camera', 'infrared heat colors'],
   min: 0,
   max: 1,
   step: 0.01,

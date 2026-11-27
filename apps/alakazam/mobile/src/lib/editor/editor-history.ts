@@ -7,13 +7,13 @@ import {
   type AdjustmentValue,
   type SliderControl,
 } from '@/src/lib/project/edit-sections';
-import { renderRecipe } from '@/src/lib/editor/editor-replay';
+import { renderRecipe } from '@/src/lib/editor/editor-steps';
 import { editorPreview } from '@/src/lib/editor/editor-preview';
 import { errorMessage } from '@/src/lib/utils/error-message';
 import { type CropRect, cropPicture } from '@/src/lib/tools/crop';
 import type { ProjectRecipe } from '@/src/lib/project/project-store';
 import { type EditPreset } from '@/src/lib/project/presets';
-import { setPersistedCropCount } from '@/src/lib/editor/editor-pictures';
+import { setStartingCrops } from '@/src/lib/editor/editor-pictures';
 import { applyRedEyeStep } from '@/src/lib/beauty/red-eye';
 import { adjustmentKey } from '@/src/lib/beauty/skin-adjustments';
 import {
@@ -30,11 +30,11 @@ import {
 import { adjustments, appliedActions, areaOutlinesHidden, focusedControlKey, historyVersion } from '@/src/state/edits';
 import { timeline } from '@/src/state/history';
 import { personSelection } from '@/src/state/person-selection';
-import { historyReady, openProject } from '@/src/state/project-session';
-import { currentImage, editBaseImage, originalImage, replayHidden, sessionBaseImage } from '@/src/state/session';
+import { openProject } from '@/src/state/project-session';
+import { currentImage, editBaseImage, originalImage, replayHidden, sessionBaseImage, sessionPhase } from '@/src/state/session';
 import { AbraImage, personDetectionDownloaded } from '@alakazam/mobile';
 import { Alert } from 'react-native';
-import { release } from '@/src/lib/native/native-handles';
+import { release, replaceHandle } from '@/src/lib/native/native-handles';
 
 /**
  * The picture each pixel-changing step left (a blemish, red-eye, or crop), by step: the base that the edits after it are rendered on.
@@ -45,19 +45,19 @@ const blemishBases = new Map<TimelineEntry, AbraImage>();
 /** The group of the action picked last, while nothing else has been done since: picking another one in it replaces that step. */
 let lastGroup: string | null = null;
 
-export const PERSON_MODEL_MISSING =
+const PERSON_MODEL_MISSING =
   'Edits made to a specific person need the person-detection AI model, which is not on this device. ' +
   'Download the AI models from the Plugins tab, then reopen the project.';
 
 /** Whether a recipe has an adjustment aimed at one detected person (keys like `skin-smooth:person:1`). */
-export const editsAPerson = (recipe: ProjectRecipe) =>
+const editsAPerson = (recipe: ProjectRecipe) =>
   Object.keys(recipe.adjustments).some(key => key.includes(':person:'));
 
 /**
  * The picture a step that changes pixels leaves: the edits it baked in rendered on `base`, with the blemish removed or the
  * red-eye fixed. The caller owns it. A step that removed objects has no way to be made again here, so it fails.
  */
-export function healBlemish(base: AbraImage, entry: TimelineEntry): AbraImage {
+function healBlemish(base: AbraImage, entry: TimelineEntry): AbraImage {
   const change = entry.change;
   if (!changesPixels(change) || !entry.before) {
     throw new Error('A saved retouch step is damaged.');
@@ -66,6 +66,7 @@ export function healBlemish(base: AbraImage, entry: TimelineEntry): AbraImage {
   // when the tool is used, and kept (see `commitRetouch`). A saved project keeps it as the step's checkpoint.
   if (change.type === 'object-removal')
     throw new Error('The picture after removing objects is missing, and cannot be made again.');
+  if (change.type === 'plugin-retouch') throw new Error('The picture this step made is missing, and cannot be made again.');
   const healed = renderRecipe(base, entry.before);
   if (change.type === 'crop') {
     try {
@@ -91,14 +92,6 @@ export function healBlemish(base: AbraImage, entry: TimelineEntry): AbraImage {
   return healed;
 }
 
-/** Keeps `image` as the picture `entry` left. The timeline owns it from here and frees it when the step is dropped. */
-export function keepBlemishBase(entry: TimelineEntry, image: AbraImage) {
-  blemishBases.set(entry, image);
-}
-
-/** The rendered checkpoint owned by a pixel-changing history step, when it has been built. */
-export const checkpointFor = (entry: TimelineEntry): AbraImage | undefined => blemishBases.get(entry);
-
 /** Frees every kept picture and empties the timeline, when the editor session ends. */
 export function clearTimeline() {
   for (const image of blemishBases.values()) release(image);
@@ -114,7 +107,7 @@ const isInGroup = (key: string, group: string) =>
 
 /** Adds a step to the timeline, freeing the pictures of the undone steps it drops. Does nothing until the history is built. */
 function record(entry: TimelineEntry, replaceLast = false) {
-  if (!historyReady.value) return;
+  if (sessionPhase.value.kind !== 'ready') return;
   const result = pushEntry(timeline.value, entry, replaceLast);
   for (const dropped of result.dropped) {
     release(blemishBases.get(dropped));
@@ -257,7 +250,7 @@ export function applyPreset(
  */
 function commitRetouch(change: PixelChange) {
   const image = currentImage.value;
-  if (!image || !historyReady.value) return;
+  if (!image || sessionPhase.value.kind !== 'ready') return;
   const entry: TimelineEntry = {
     change,
     adjustments: {},
@@ -266,8 +259,7 @@ function commitRetouch(change: PixelChange) {
   };
   blemishBases.set(entry, image.clone() as AbraImage);
   record(entry);
-  release(editBaseImage.value);
-  editBaseImage.next(image.clone() as AbraImage);
+  replaceHandle(editBaseImage, image.clone() as AbraImage);
   lastGroup = null;
   adjustments.next({});
   appliedActions.next([]);
@@ -279,8 +271,8 @@ function commitRetouch(change: PixelChange) {
  */
 function commitCrop(rect: CropRect, turn = 0) {
   const image = currentImage.value;
-  if (!image || !historyReady.value) return;
-  const cropped = cropPicture(image, rect, turn);
+  if (!image || sessionPhase.value.kind !== 'ready') return;
+  const cropped =cropPicture(image, rect, turn);
   const change: TimelineChange = {
     type: 'crop',
     left: rect.left,
@@ -297,10 +289,8 @@ function commitCrop(rect: CropRect, turn = 0) {
   };
   record(entry);
   blemishBases.set(entry, cropped.clone() as AbraImage);
-  release(editBaseImage.value);
-  editBaseImage.next(cropped.clone() as AbraImage);
-  release(image);
-  currentImage.next(cropped);
+  replaceHandle(editBaseImage, cropped.clone() as AbraImage);
+  replaceHandle(currentImage, cropped);
   lastGroup = null;
   adjustments.next({});
   appliedActions.next([]);
@@ -340,8 +330,7 @@ function moveTo(cursor: number) {
   lastGroup = null;
   timeline.next(after);
   if (source) {
-    release(editBaseImage.value);
-    editBaseImage.next(source.clone() as AbraImage);
+    replaceHandle(editBaseImage, source.clone() as AbraImage);
   }
   const recipe = recipeAt(after.entries, after.cursor);
   adjustments.next(recipe.adjustments);
@@ -358,10 +347,9 @@ export function resetEdits() {
   if (!original) return;
   batch(() => {
     clearTimeline();
-    release(editBaseImage.value);
-    editBaseImage.next(original.clone() as AbraImage);
-    release(sessionBaseImage.value);
-    sessionBaseImage.next(original.clone() as AbraImage);
+    replaceHandle(editBaseImage, original.clone() as AbraImage);
+    // The session starts from the original again, which it keeps no second copy of (see `sessionBaseImage`).
+    replaceHandle(sessionBaseImage, null);
     const project = openProject.value;
     if (project) {
       openProject.next({
@@ -371,7 +359,7 @@ export function resetEdits() {
         baseFile: undefined,
         savedCrops: [],
       });
-      setPersistedCropCount(0);
+      setStartingCrops([]);
     }
     focusedControlKey.next(null);
     replayHidden.next(false);
@@ -401,9 +389,5 @@ const commitColorAreaBatched = batched(commitColorArea);
 export { commitColorAreaBatched as commitColorArea };
 const commitRetouchBatched = batched(commitRetouch);
 export { commitRetouchBatched as commitRetouch };
-const commitBlemishBatched = batched((blemish: { x: number; y: number; radius: number }) =>
-  commitRetouch({ type: 'blemish', ...blemish }),
-);
-export { commitBlemishBatched as commitBlemish };
 const commitCropBatched = batched(commitCrop);
 export { commitCropBatched as commitCrop };

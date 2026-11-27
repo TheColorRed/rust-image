@@ -89,6 +89,21 @@ An AI model that the AI runtime runs from its manifest.
 
 The model's manifest says how the model is fed and what it answers with. It can describe every input tensor (a picture, a mask, a constant, as numbers or bytes), run the model on a window round a mask, and paste only the masked pixels back, so most models need no code at all. See `abra_ai_core::graph` for every setting.
 
+A model can read text instead of a picture. Its manifest says `decoder: embedding` and names the model's `tokenizer.json` (Hugging Face format), which goes in `files` beside the `.onnx`. `AiModel::run_text("remove the person")` then gives an `Embedding`, what the text means as numbers, and `Embedding::similarity` says how alike two texts are, from `1` for the same meaning down to near `0`. The app can use this to find the tool that matches what a person typed. `packages/ai/text-embedding/plugins/ai-bge-small-en` is one such plugin, with the `text-embedding` capability:
+
+```yaml
+decoder: embedding
+inputs:
+  - { name: input_ids, from: tokens } # tokens, attention or token_types
+  - { name: attention_mask, from: attention }
+  - { name: token_type_ids, from: token_types }
+params:
+  tokenizer: tokenizer.json # beside the .onnx
+  max_tokens: 512 # a longer text is cut
+  pooling: cls # cls (the first token) or mean (every token)
+  normalize: 1
+```
+
 ### Pipelines
 
 A list of library operations run in order.
@@ -431,7 +446,7 @@ assets:
   - noise.png
 ```
 
-The build expands the entries, hashes every file it finds and adds them to `files:`, so they are packaged, installed and synced by the dev server with the rest of the plugin. An entry that matches no file fails the build. In a script, `app.assets.path('sprites/spark.png')` from `@alakazam/sdk` gives the path of an asset on the device; it throws for a file the plugin did not ship.
+The build expands the entries, hashes every file it finds and adds them to `files:`, so they are packaged, installed and synced by the dev server with the rest of the plugin. An entry that matches no file fails the build. In a script, `app.assets.path('sprites/spark.png')` from `@alakazam/sdk` gives the path of an asset on the device; it throws for a file the plugin did not ship. To let a person choose among the assets, do not write their names in the code. Give `inspector.filePicker` where they are, as `assets: 'my/folder'` (or a list of folders and files; the names and the layout are yours), and its dialog gets a button for the plugin's own images beside the ones for the projects and the device's files; a new file in the folder shows up as a new choice. `app.assets.list('my/folder')` gives the paths of the files in it and in the folders inside it, and a picked one has the `uri` `file://` followed by `app.assets.path(file)`, which is how to tell it from a file of the person's own.
 
 ## Saves
 
@@ -444,6 +459,10 @@ app.saves.write('fire.json', JSON.stringify(system));
 app.saves.list(); // ['fire.json', 'snow.json']
 const text = app.saves.read('fire.json'); // undefined when there is no such save
 app.saves.remove('fire.json');
+
+// A save that is not text, such as a picture a person picked (up to 16 MB):
+app.saves.importFile('sprite-1.png', picked.uri);
+Image.read(app.saves.pathOf('sprite-1.png')!); // pathOf is undefined when there is no such save
 ```
 
 Saves are shared by every project and are the plugin's own: a plugin cannot reach another's. They are kept beside the plugins and not inside the plugin, so removing a plugin keeps what it saved, and installing it again finds the saves where they were. A name is letters, digits, spaces, `-`, `_` and `.` (at most 100, and it cannot start with a dot), a save is at most 5 MB, and each function throws for a name that is not allowed or a write the device cannot do. Use `app.saved` instead for what belongs only to one project.

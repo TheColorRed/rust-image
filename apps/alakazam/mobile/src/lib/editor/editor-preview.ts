@@ -1,11 +1,10 @@
 import { scaleBetween, type ToolContext } from '@/src/lib/project/edit-sections';
 import { previewPixels, shrunkOf } from '@/src/lib/editor/editor-pictures';
 import { LiveRenderer } from '@/src/lib/editor/live-renderer';
-import { previewBox, previewBox$ } from '@/src/state/gestures';
+import { previewBox$ } from '@/src/state/gestures';
 import { liveSurface } from '@/src/state/preview';
 import { editBaseImage, editBaseImage$ } from '@/src/state/session';
 import { type Image as AbraPixels, type ImageLike } from '@abra/core/image';
-import { PixelRatio } from 'react-native';
 import { combineLatest, type Subscription } from 'rxjs';
 import { release } from '@/src/lib/native/native-handles';
 import { devDebug } from '@/src/lib/log';

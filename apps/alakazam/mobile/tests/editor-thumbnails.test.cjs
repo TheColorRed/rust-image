@@ -3,7 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
-const { loadTs } = require('./load-ts.cjs');
+const { loadTs, quietLog } = require('./load-ts.cjs');
+const nativeHandles = loadTs('lib/native/native-handles.ts', { react: { useEffect() {}, useRef() {}, useState() {} } }, { __DEV__: false });
 const { BehaviorSubject } = require('rxjs');
 const babel = require(
   require.resolve('@babel/core', {
@@ -28,6 +29,7 @@ function load(name, modules, globals = {}) {
       __DEV__: false,
       require: key => {
         if (key.startsWith('@babel/runtime/helpers/')) return require(key);
+        if (key === '@/src/lib/log' && !(key in modules)) return quietLog;
         assert.ok(key in modules, `unexpected import: ${key}`);
         return modules[key];
       },
@@ -102,6 +104,8 @@ function fixture() {
       'react-native': { PixelRatio: { get: () => 2.5 } },
       '@/src/lib/project/edit-sections': sections,
       '@/src/lib/native/native-image': nativeImages,
+      '@/src/lib/native/native-handles': nativeHandles,
+      '@/src/lib/editor/editor-preloads': { preloadFor: () => undefined, clearPreloads() {}, releasePreloads() {} },
     },
     { console: { warn: (...args) => f.warnings.push(args) } },
   );
@@ -171,6 +175,7 @@ test('replay defers thumbnails, caches exclusive groups and discards retired bui
     adjustments: subject({}),
     appliedActions: subject([]),
     focusedControlKey: subject(null),
+    historyVersion: subject(0),
   };
   for (const key of Object.keys(edits)) edits[`${key}$`] = edits[key];
   const thumbnails = subject({});
@@ -178,10 +183,10 @@ test('replay defers thumbnails, caches exclusive groups and discards retired bui
   const size = { width: () => 16, height: () => 16 };
   const base = f.fresh();
   const session = {
-    busy: subject(false),
+    setBusy() {},
     currentImage: subject(null),
     editBaseImage: subject(base),
-    ready$: subject(true),
+    sessionPhase$: subject({ kind: 'ready' }),
     replayHidden: subject(false),
   };
   const frames = new Map();
@@ -194,6 +199,7 @@ test('replay defers thumbnails, caches exclusive groups and discards retired bui
       rxjs: require('rxjs'),
       'rxjs/operators': require('rxjs/operators'),
       '@/src/lib/utils/batch': { batch: run => run() },
+      '@/src/lib/native/native-handles': nativeHandles,
       '@/src/lib/project/edit-sections': {
         ...f.sections,
         applyAction: (control, image) => control.tool(image),
@@ -209,6 +215,10 @@ test('replay defers thumbnails, caches exclusive groups and discards retired bui
       '@/src/lib/ai/analysis': { personIn: () => undefined },
       '@/src/lib/beauty/layers': { withLayers: photo => photo },
       '@/src/lib/editor/editor-pictures': loadTs('lib/editor/editor-pictures.ts', {
+    '@/src/lib/tools/crop': { cropPicture() {} },
+    '@/src/lib/native/native-handles': nativeHandles,
+    '@/src/state/history': { timeline: subject({ entries: [], cursor: 0 }) },
+    '@abra/core/mask': { Mask: {}, TransformAlgorithm: {} },
         '@abra/core/canvas': { ResizeTarget: { Fit: { new: size => size } } },
         '@abra/core/transform': { resize: () => ({ apply() {} }) },
         '@/src/state/gestures': { previewBox: subject({ width: 320, height: 200 }) },
@@ -216,6 +226,7 @@ test('replay defers thumbnails, caches exclusive groups and discards retired bui
         '@/src/state/session': session,
         'react-native': { Dimensions: { get: () => ({ width: 320, height: 640 }) }, PixelRatio: { get: () => 1 } },
       }),
+      '@/src/state/control-traits': { isPersonControlKey: () => false },
       '@/src/lib/beauty/skin-adjustments': {},
       '@/src/state/person-selection': { personSelection: subject(null) },
       '@/src/lib/editor/editor-thumbnails': f,
@@ -296,9 +307,10 @@ test('replay defers thumbnails, caches exclusive groups and discards retired bui
 test('closing an editor during async decoding releases late native images without publishing them', async () => {
   const f = fixture();
   const subject = value => new BehaviorSubject(value);
-  const session = Object.fromEntries(
-    ['busy', 'currentImage', 'editBaseImage', 'loadError', 'originalImage', 'ready'].map(key => [key, subject(null)]),
-  );
+  const session = {
+    ...Object.fromEntries(['currentImage', 'editBaseImage', 'originalImage'].map(key => [key, subject(null)])),
+    sessionPhase: subject({ kind: 'closed' }),
+  };
   const edits = Object.fromEntries(
     ['activeSectionKey', 'adjustments', 'appliedActions', 'focusedControlKey', 'openGroupKey'].map(key => [key, subject(null)]),
   );
@@ -318,7 +330,7 @@ test('closing an editor during async decoding releases late native images withou
     '@/src/lib/beauty/eye-makeup': { makeupMasks: () => undefined },
     '@/src/lib/editor/editor-preloads': { releasePreloads() {}, clearPreloads() {} },
     '@/src/lib/editor/edit-source': { resolveLocalPhotoPath: async () => 'photo.png', toLocalPath: path => path },
-    '@/src/lib/editor/editor-history': { clearTimeline() {}, keepBlemishBase() {} },
+    '@/src/lib/editor/editor-history': { clearTimeline() {} },
     '@/src/lib/editor/editor-preview': { startEditorPreview: () => ({ unsubscribe() {} }) },
     '@/src/lib/editor/editor-replay': {
       startReplay: () => ({ unsubscribe() {} }),
@@ -335,7 +347,7 @@ test('closing an editor during async decoding releases late native images withou
     '@/src/state/history': { timeline: subject(null) },
     '@/src/state/preview': { previewSourceImage: subject(null), showingCheckpoint: subject(false) },
     '@/src/state/person-selection': { personSelection: subject(null) },
-    '@/src/state/project-session': { historyReady: subject(false), openProject: subject(null) },
+    '@/src/state/project-session': { openProject: subject(null) },
     '@/src/state/projects': { updateProject: async () => {} },
     '@/src/state/session': session,
   });
@@ -355,5 +367,5 @@ test('closing an editor during async decoding releases late native images withou
   await settle();
   assert.equal(late.destroyed, 1);
   assert.equal(session.originalImage.value, null);
-  assert.equal(session.ready.value, false);
+  assert.equal(session.sessionPhase.value.kind, 'closed', 'a load that was closed never makes the editor ready');
 });

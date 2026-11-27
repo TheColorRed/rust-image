@@ -9,7 +9,6 @@ import { SKIN_EVEN_OUT_KEY, SKIN_SMOOTH_KEY, SKIN_TAN_KEY, SKIN_TONE_KEY } from 
 import {
   EDGE_REFINEMENT,
   HAIR_MODELS,
-  findFaceBoxes,
   MAKEUP_MODELS,
   PERSON_DETECTION,
   SKIN_SEGMENTATION,
@@ -30,18 +29,11 @@ import {
 import { subjectMask } from '@/src/lib/ai/subject';
 import { makeupMasks } from '@/src/lib/beauty/makeup-masks';
 import { startEditorPreview } from '@/src/lib/editor/editor-preview';
-import {
-  clearControlThumbnails,
-  flushFullReplay,
-  markCurrentImageRecipe,
-  releaseShownImages,
-  renderRecipe,
-  restoreProjectRenderCache,
-  stackSignatures,
-  startReplay,
-  writeProjectRenderLayers,
-} from '@/src/lib/editor/editor-replay';
-import { appliedCrops, fitted, setPersistedCropCount, showStandIn, shrunkOf } from '@/src/lib/editor/editor-pictures';
+import { flushFullReplay, markCurrentImageRecipe, releaseShownImages, startReplay } from '@/src/lib/editor/editor-replay';
+import { restoreProjectRenderCache, writeProjectRenderLayers } from '@/src/lib/editor/editor-render-cache';
+import { clearControlThumbnails } from '@/src/lib/editor/editor-section-thumbnails';
+import { renderRecipe, stackSignatures } from '@/src/lib/editor/editor-steps';
+import { appliedCrops, fitted, setStartingCrops, showStandIn, shrunkOf } from '@/src/lib/editor/editor-pictures';
 import { errorMessage } from '@/src/lib/utils/error-message';
 import { ownedImage } from '@/src/lib/native/native-image';
 import { cacheFileUri, shareImageFile, writeImageToGallery } from '@/src/lib/native/media-file';
@@ -53,9 +45,7 @@ import {
   analysisVersion$,
   faceBoxes,
   faceBoxes$,
-  people,
   people$,
-  skinMask,
   skinMask$,
 } from '@/src/state/analysis';
 import { aiModelsVersion } from '@/src/state/ai-models';
@@ -67,44 +57,35 @@ import { EDIT_SECTIONS } from '@/src/lib/project/edit-sections';
 import { timeline } from '@/src/state/history';
 import { personSelection } from '@/src/state/person-selection';
 import { previewSourceImage, showingCheckpoint } from '@/src/state/preview';
-import { historyReady, openProject } from '@/src/state/project-session';
+import { openProject } from '@/src/state/project-session';
 import { updateProject } from '@/src/state/projects';
 import {
-  busy,
+  busyReasons,
   currentImage,
   editBaseImage,
-  loadError,
   originalImage,
-  ready,
   sessionBaseImage,
+  sessionPhase,
 } from '@/src/state/session';
 import { Image as AbraPixels } from '@abra/core/image';
 import { AbraImage } from '@alakazam/mobile';
 import { Alert, AppState } from 'react-native';
-import { merge, type BehaviorSubject } from 'rxjs';
+import { merge } from 'rxjs';
 import { debounceTime } from 'rxjs/operators';
 import { handleLedgerMark, warnUnreleasedSince } from '@/src/lib/native/handle-ledger';
-import { release } from '@/src/lib/native/native-handles';
-
-/** Nulls the subject before destroying its Rust object so no subscriber can read a dangling pointer. */
-function destroy<T>(subject: BehaviorSubject<T | null>) {
-  const value = subject.value;
-  subject.next(null);
-  release(value);
-}
+import { release, replaceHandle } from '@/src/lib/native/native-handles';
 
 function resetSessionState() {
   lastSavedBase = null;
-  setPersistedCropCount(0);
-  destroy(originalImage);
-  destroy(currentImage);
-  destroy(editBaseImage);
-  destroy(sessionBaseImage);
+  setStartingCrops([]);
+  replaceHandle(originalImage, null);
+  replaceHandle(currentImage, null);
+  replaceHandle(editBaseImage, null);
+  replaceHandle(sessionBaseImage, null);
   clearTimeline();
   previewSourceImage.next(null);
   releaseShownImages();
   openProject.next(null);
-  historyReady.next(false);
   clearControlThumbnails();
   clearAnalysis();
   adjustments.next({});
@@ -114,9 +95,8 @@ function resetSessionState() {
   activeSectionKey.next('section-colorization');
   showingCheckpoint.next(false);
   personSelection.next({ focused: false, loading: false, people: [], selectedId: null, error: null });
-  busy.next(false);
-  loadError.next(null);
-  ready.next(false);
+  busyReasons.next(new Set());
+  sessionPhase.next({ kind: 'closed' });
 }
 
 /**
@@ -127,8 +107,6 @@ const RESULT_QUALITY = 85;
 /** The JPEG quality of the saved final image when WebP cannot encode the photo. */
 const JPEG_FALLBACK_QUALITY = 90;
 
-// Keep the source project available for reset and delete actions while its editor session is open.
-let sessionProject: Project | null = null;
 let lastSavedBase: AbraImage | null = null;
 /** Horizontal position of the section tabs, retained only while the current editor project session is open. */
 export let editorSectionScrollOffset = 0;
@@ -149,7 +127,7 @@ export function rescanFaceMasks() {
 }
 
 /** Finds the hair again, in case the first time went wrong, like `rescanFaceMasks`. */
-export function rescanHair() {
+function rescanHair() {
   forgetAnalysisGroup('hair');
   const project = openProject.value;
   if (project) openProject.next(withoutGroup(project, 'hair'));
@@ -171,7 +149,7 @@ export function rescanPeople() {
 }
 
 /** Finds the cutout of the people again, like `rescanHair`. */
-export function rescanSubject() {
+function rescanSubject() {
   forgetAnalysis(subjectMask);
   const project = openProject.value;
   if (project) openProject.next(withoutGroup(project, 'subject'));
@@ -210,7 +188,7 @@ registerAiAnalysis('people', {
 export async function saveOpenProject(): Promise<void> {
   const project = openProject.value;
   const base = editBaseImage.value;
-  if (!project || !base || !historyReady.value) return;
+  if (!project || !base || sessionPhase.value.kind !== 'ready') return;
   const { entries, cursor } = timeline.value;
   const activeEntries = entries.slice(0, cursor);
   const recipe: ProjectRecipe = { adjustments: { ...adjustments.value }, appliedActions: [...appliedActions.value] };
@@ -252,8 +230,7 @@ export async function saveOpenProject(): Promise<void> {
       });
       layers = stack.layers;
       rendered = stack.image;
-      release(currentImage.value);
-      currentImage.next(rendered.clone() as AbraImage);
+      replaceHandle(currentImage, rendered.clone() as AbraImage);
     } else {
       layers = [];
     }
@@ -275,8 +252,7 @@ export async function saveOpenProject(): Promise<void> {
         rendered = null;
       }
       if (!hasRecipe) {
-        release(currentImage.value);
-        currentImage.next(base.clone() as AbraImage);
+        replaceHandle(currentImage, base.clone() as AbraImage);
       }
       markCurrentImageRecipe(recipe);
     }
@@ -314,7 +290,7 @@ export async function saveOpenProject(): Promise<void> {
  * project again starts from the photo alone. The files they were in are left in the project's folder, unused, until it is deleted.
  */
 export async function resetProjectToNew() {
-  const project = openProject.value ?? sessionProject;
+  const project = openProject.value;
   if (!project) return;
   const { id, name, sourceFile, createdAt, dir } = project;
   const fresh: Project = {
@@ -330,7 +306,7 @@ export async function resetProjectToNew() {
     dir,
   };
   // Nothing may save over it: not the save when the editor closes, and not the masks being saved in the background.
-  historyReady.next(false);
+  sessionPhase.next({ kind: 'discarding' });
   openProject.next(fresh);
   await updateProject(fresh);
   closeRequested.next();
@@ -375,14 +351,47 @@ export async function saveEditedPhotoToGallery(fileName: string, format: ExportF
   }
 }
 
+/**
+ * The control layers a project saved, read and shrunk to the screen-size copy of `base`, so opening it does not run its controls again.
+ * `null` when the session closed while they were read; what was read is freed then, as it is when reading fails.
+ */
+async function loadSavedLayers(
+  project: Project,
+  base: AbraImage,
+  isCancelled: () => boolean,
+): Promise<{ signature: string; image: AbraImage }[] | null> {
+  const screenBase = shrunkOf('base', base);
+  const loaded: { signature: string; image: AbraImage }[] = [];
+  try {
+    for (const layer of project.layers) {
+      const fullLayer = ownedImage(await AbraPixels.readAsync(toLocalPath(`${project.dir}/${layer.file}`)));
+      try {
+        if (isCancelled()) {
+          loaded.forEach(saved => release(saved.image));
+          return null;
+        }
+        loaded.push({ signature: layer.signature, image: fitted(fullLayer, screenBase.width(), screenBase.height()) });
+      } finally {
+        release(fullLayer);
+      }
+    }
+    return loaded;
+  } catch (error) {
+    loaded.forEach(saved => release(saved.image));
+    throw error;
+  }
+}
+
 export function openEditorSession(photo: EditablePhoto): () => void {
   let cancelled = false;
   const project = photo.project ?? null;
+  sessionPhase.next({ kind: 'loading' });
   clearScrollOffsets();
   // A newly opened project starts at the first section; closing this editor session clears the offset below.
   editorSectionScrollOffset = 0;
-  sessionProject = project;
-  setPersistedCropCount(project?.savedCrops.length ?? 0);
+  // The project is open from here on, also while it loads, so a reset or a save that comes during the load finds the one record.
+  openProject.next(project);
+  setStartingCrops(project?.savedCrops ?? []);
   if (project) devLog('project', 'opened', project.id, project.dir);
   const ledgerMark = handleLedgerMark();
   const replay = startReplay();
@@ -452,65 +461,35 @@ export function openEditorSession(photo: EditablePhoto): () => void {
 
       const persistedRecipe: ProjectRecipe = project ? project.recipe : { adjustments: {}, appliedActions: [] };
       const merged = persistedRecipe;
-      const savedLayerImages: { signature: string; image: AbraImage }[] = [];
-      if (project) {
-        const screenBase = shrunkOf('base', base);
-        try {
-          for (const layer of project.layers) {
-            const fullLayer = ownedImage(await AbraPixels.readAsync(toLocalPath(`${project.dir}/${layer.file}`)));
-            if (cancelled) {
-              release(fullLayer);
-              savedLayerImages.forEach(saved => release(saved.image));
-              release(base);
-              release(original);
-              return;
-            }
-            try {
-              savedLayerImages.push({
-                signature: layer.signature,
-                image: fitted(fullLayer, screenBase.width(), screenBase.height()),
-              });
-            } finally {
-              release(fullLayer);
-            }
-          }
-        } catch (error) {
-          savedLayerImages.forEach(saved => release(saved.image));
-          throw error;
-        }
+      const savedLayerImages = project ? await loadSavedLayers(project, base, () => cancelled) : [];
+      if (!savedLayerImages) {
+        release(base);
+        release(original);
+        return;
       }
       restoreProjectRenderCache(base, merged, savedLayerImages);
       markCurrentImageRecipe(merged);
 
-      const activeProject = project;
       const initialSection = orderToolbarSections(EDIT_SECTIONS, toolbarUsage.value)[0];
 
       batch(() => {
-        release(editBaseImage.value);
         originalImage.next(original);
-        editBaseImage.next(base);
-        release(sessionBaseImage.value);
-        sessionBaseImage.next(base.clone() as AbraImage);
+        replaceHandle(editBaseImage, base);
+        // Without a saved base the session starts from the original, so it keeps no copy of it (see `sessionBaseImage`).
+        replaceHandle(sessionBaseImage, project?.baseFile ? (base.clone() as AbraImage) : null);
         lastSavedBase = base;
         timeline.next(emptyTimeline);
-        if (activeProject) {
-          openProject.next(activeProject);
-          setPersistedCropCount(activeProject.savedCrops.length);
-        }
         adjustments.next(merged.adjustments);
         appliedActions.next(merged.appliedActions);
         if (initialSection) activeSectionKey.next(initialSection.key);
-        busy.next(false);
-        historyReady.next(true);
-        ready.next(true);
+        sessionPhase.next({ kind: 'ready' });
       });
 
       // Every mask the photo is missing is built in the background now that the editor is usable, so the controls find them ready.
       // Nothing waits for this and nothing saved is made again (see `buildMasks`).
       buildMasks(original, () => cancelled);
     } catch (e: any) {
-      busy.next(false);
-      if (!cancelled) loadError.next(String(e?.message ?? e));
+      if (!cancelled) sessionPhase.next({ kind: 'failed', message: String(e?.message ?? e) });
     }
   })();
 
@@ -524,7 +503,6 @@ export function openEditorSession(photo: EditablePhoto): () => void {
     batch(resetSessionState);
     clearScrollOffsets();
     editorSectionScrollOffset = 0;
-    if (sessionProject === project) sessionProject = null;
     // Some handles are let go a moment after the close (see `replaceThumbnails`), so what is still alive after that was never released.
     // Only the handles this session made count: a photo opened in the meantime has images of its own.
     if (__DEV__) {

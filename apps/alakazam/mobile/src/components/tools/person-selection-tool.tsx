@@ -25,6 +25,7 @@ import {
 import { openProject } from '@/src/state/project-session';
 import { previewBox, previewPressed$, previewRotationValue, previewScaleValue, previewTranslateValue, springPreview } from '@/src/state/gestures';
 import { currentImage, currentImage$, editBaseImage, editBaseImage$, originalImage } from '@/src/state/session';
+import { clamp } from '@/src/lib/utils/clamp';
 
 /** Zoomed to a face, the shorter side of the preview is this many times the face, and the zoom never goes past `MAX_FACE_ZOOM`. */
 const FACE_FILL = 1.6;
@@ -151,7 +152,7 @@ export function PersonSelectionToolController() {
           const side = (face.width / mask.width()) * image.width() * contain;
           const centerX = ((face.x + face.width / 2) / mask.width() - 0.5) * image.width() * contain;
           const centerY = ((face.y + face.height / 2) / mask.height() - 0.5) * image.height() * contain;
-          const scale = Math.min(MAX_FACE_ZOOM, Math.max(1, Math.min(box.width, box.height) / (side * FACE_FILL)));
+          const scale = clamp(Math.min(box.width, box.height) / (side * FACE_FILL), 1, MAX_FACE_ZOOM);
           springPreview({ x: -centerX * scale, y: -centerY * scale, scale });
         }),
       previewPressed$.subscribe(event => {
@@ -161,13 +162,9 @@ export function PersonSelectionToolController() {
         if (!image || !box) return;
 
         const point = computePreviewImagePoint(
-          image.width(),
-          image.height(),
-          box,
-          previewScaleValue.value,
-          previewTranslateValue.value,
+          { width: image.width(), height: image.height() },
+          { box, scale: previewScaleValue.value, translate: previewTranslateValue.value, rotation: previewRotationValue.value },
           event,
-          previewRotationValue.value,
         );
         if (!point) return;
 

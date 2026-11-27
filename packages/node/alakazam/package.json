@@ -17,9 +17,9 @@
   "devDependencies": {
     "@napi-rs/cli": "^3.5.0",
     "ts-node": "^10.9.2",
-    "ts-patch": "^3.3.0",
+    "ts-patch": "^4.0.1",
     "tsc-alias": "^1.8.16",
-    "typescript-transform-paths": "^3.5.5"
+    "typescript-transform-paths": "^4.0.0"
   },
   "scripts": {
     "build": "npx napi build --release --output-dir tmp",

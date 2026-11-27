@@ -1,13 +1,8 @@
 import type { AdjustmentValue } from '@/src/lib/project/edit-sections';
 import { isPersonControlKey } from '@/src/state/control-traits';
 
-/** The controls that can be set for one person, or for everyone. */
-export function isPersonAdjustment(key: string): boolean {
-  return isPersonControlKey(key);
-}
-
 export function adjustmentKey(key: string, personId: number | null): string {
-  return isPersonAdjustment(key) && personId !== null ? `${key}:person:${personId}` : key;
+  return isPersonControlKey(key) && personId !== null ? `${key}:person:${personId}` : key;
 }
 
 /** The stored value is one number for a single slider, or an array for a multi-slider makeup control. */

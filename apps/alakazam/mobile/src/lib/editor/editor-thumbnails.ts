@@ -1,5 +1,5 @@
 import { devDebug, warn } from '@/src/lib/log';
-import { type Image as AbraPixels, type ImageLike } from '@abra/core/image';
+import { type ImageLike } from '@abra/core/image';
 import { AbraImage, ThumbnailPreview } from '@alakazam/mobile';
 import { PixelRatio } from 'react-native';
 import {
@@ -36,12 +36,18 @@ export function buildControlThumbnails(
   section: EditSection,
   previous: Record<string, ThumbnailPreview>,
   publish: (key: string, preview: ThumbnailPreview) => void,
-  /** The full-size photo the thumbnails are edits of, so a thumb can be told how much smaller its copy is. */
-  full: AbraImage | null = null,
-  /** The values of the slider that picker items save to, given to their thumbs (see `ToolContext.values`). */
-  values?: number[],
-  /** Builds start once this settles, so the cards that matter most are not slowed by these on the same thread. */
-  after: Promise<unknown> = Promise.resolve(),
+  {
+    full = null,
+    values,
+    after = Promise.resolve(),
+  }: {
+    /** The full-size photo the thumbnails are edits of, so a thumb can be told how much smaller its copy is. */
+    full?: AbraImage | null;
+    /** The values of the slider that picker items save to, given to their thumbs (see `ToolContext.values`). */
+    values?: number[];
+    /** Builds start once this settles, so the cards that matter most are not slowed by these on the same thread. */
+    after?: Promise<unknown>;
+  } = {},
 ) {
   let cancelled = false;
   const { width, height } = thumbnailPixels();
@@ -75,31 +81,28 @@ export function buildControlThumbnails(
           try {
             const effectStarted = Date.now();
             const make = control.kind === 'picker' ? undefined : (control.thumb ?? (control.kind === 'action' ? control.tool : undefined));
-            if (make) {
-              // The control makes its own thumbnail (its thumb, else its tool), on a copy of the thumbnail-size photo that is its own to change.
-              const target = ownedImage(thumbnailSource.clone());
-              const photo = target.clone();
-              let returned: ImageLike | undefined;
-              try {
-                // What the control's first slider preloaded (the cutout of the people, say), at the thumbnail's size, so the thumb
-                // shows the effect the photo gets. It is only read, never made here, so a thumbnail never starts a model.
-                const preloader = leafControls([control]).find(inner => inner.kind === 'slider' && inner.preload);
-                const preloaded = preloader?.kind === 'slider' ? preloadFor(preloader, photo) : undefined;
-                returned = make.call(control, photo, { scale: scaleBetween(photo, full ?? source), preloaded, values }) as
-                  | ImageLike
-                  | undefined;
-                target.replaceWith(returned ?? photo);
-                pixels = target;
-              } catch (error) {
-                release(target);
-                throw error;
-              } finally {
-                // They are native images the garbage collector cannot see the size of.
-                release(photo);
-                if (returned) release(returned);
-              }
-            } else {
-              throw new Error(`Thumbnail control "${control.key}" needs a tool or thumb`);
+            if (!make) throw new Error(`Thumbnail control "${control.key}" needs a tool or thumb`);
+            // The control makes its own thumbnail (its thumb, else its tool), on a copy of the thumbnail-size photo that is its own to change.
+            const target = ownedImage(thumbnailSource.clone());
+            const photo = target.clone();
+            let returned: ImageLike | undefined;
+            try {
+              // What the control's first slider preloaded (the cutout of the people, say), at the thumbnail's size, so the thumb
+              // shows the effect the photo gets. It is only read, never made here, so a thumbnail never starts a model.
+              const preloader = leafControls([control]).find(inner => inner.kind === 'slider' && inner.preload);
+              const preloaded = preloader?.kind === 'slider' ? preloadFor(preloader, photo) : undefined;
+              returned = make.call(control, photo, { scale: scaleBetween(photo, full ?? source), preloaded, values }) as
+                | ImageLike
+                | undefined;
+              target.replaceWith(returned ?? photo);
+              pixels = target;
+            } catch (error) {
+              release(target);
+              throw error;
+            } finally {
+              // They are native images the garbage collector cannot see the size of.
+              release(photo);
+              if (returned) release(returned);
             }
             if (cancelled) return;
             const effectMs = Date.now() - effectStarted;

@@ -1,4 +1,4 @@
-use abra_core::{CurveRange, value_noise};
+use abra_core::{CurveRange, Table, value_noise};
 
 /// What a thing picked at random from each of the ranges of a [`Motion`], from 0.0 (the lower curve) to 1.0 (the upper), so no two things move alike.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -22,11 +22,52 @@ pub struct Mover {
   pub picks: MoverPicks,
 }
 
+/// The fields of a table of movers that [`Mover::from_table`] reads, which a table may hold in any order and may leave all but the first two out of:
+/// `born_x` and `born_y` (every table has them), `center_x` and `center_y` (0 when it has none), `speed_x` and `speed_y` (0), and the picks
+/// `velocity_x_pick`, `velocity_y_pick`, `orbital_pick`, `radial_pick` and `noise_pick` (0.5).
+pub const MOVER_FIELDS: [&str; 11] = [
+  "born_x",
+  "born_y",
+  "center_x",
+  "center_y",
+  "speed_x",
+  "speed_y",
+  "velocity_x_pick",
+  "velocity_y_pick",
+  "orbital_pick",
+  "radial_pick",
+  "noise_pick",
+];
+
 /// How many numbers describe one [`Mover`] in [`Mover::from_values`]: `born` (x, y), `center` (x, y), `speed` (x, y), then the picks for the
 /// velocity in x, the velocity in y, the orbital turn, the radial push and the noise.
 pub const MOVER_VALUES: usize = 11;
 
 impl Mover {
+  /// The movers of a [`Table`], a row for each, read by field name (see [`MOVER_FIELDS`]): the table may hold more fields than movers use, in any
+  /// order, and a field it leaves out has its default.
+  ///
+  /// # Panics
+  /// When the table has no `born_x` or `born_y` field.
+  pub fn from_table(p_table: &Table) -> Vec<Mover> {
+    let at = |name: &str| p_table.field_index(name);
+    let need = |name: &str| at(name).unwrap_or_else(|| panic!("movers need a field {name:?}, and the table has {:?}", p_table.fields()));
+    let (born_x, born_y) = (need("born_x"), need("born_y"));
+    let others: [Option<usize>; 9] = std::array::from_fn(|at_field| at(MOVER_FIELDS[at_field + 2]));
+    let defaults = [0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 0.5, 0.5];
+    p_table
+      .rows()
+      .map(|row| {
+        let mut values = [0.0; MOVER_VALUES];
+        values[..2].copy_from_slice(&[row[born_x], row[born_y]]);
+        for (value, (field, default)) in values[2..].iter_mut().zip(others.iter().zip(defaults)) {
+          *value = field.map_or(default, |field| row[field]);
+        }
+        Mover::from_values(&values)
+      })
+      .collect()
+  }
+
   /// A mover from [`MOVER_VALUES`] numbers.
   ///
   /// # Panics
@@ -383,5 +424,25 @@ mod tests {
   #[should_panic(expected = "a mover is 11 numbers")]
   fn a_mover_of_the_wrong_number_of_values_panics() {
     Mover::from_values(&[1.0, 2.0]);
+  }
+
+  #[test]
+  fn movers_from_a_table_are_read_by_field_name_with_defaults_for_what_is_left_out() {
+    // The fields in any order, one the movers do not use, and the picks and the center left out.
+    let table = Table::new(&["unused", "speed_y", "born_y", "born_x", "speed_x"], vec![9.0, 4.0, 2.0, 1.0, 3.0, 9.0, 8.0, 6.0, 5.0, 7.0]);
+    let movers = Mover::from_table(&table);
+    assert_eq!(movers.len(), 2);
+    assert_eq!((movers[0].born, movers[0].speed, movers[0].center), ((1.0, 2.0), (3.0, 4.0), (0.0, 0.0)));
+    assert_eq!(movers[0].picks, MoverPicks { velocity_x: 0.5, velocity_y: 0.5, orbital: 0.5, radial: 0.5, noise: 0.5 });
+    assert_eq!((movers[1].born, movers[1].speed), ((5.0, 6.0), (7.0, 8.0)));
+    // A table that has every field is the same as the movers from their numbers.
+    let all = Table::new(&MOVER_FIELDS, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 0.1, 0.2, 0.3, 0.4, 0.5]);
+    assert_eq!(Mover::from_table(&all), vec![Mover::from_values(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 0.1, 0.2, 0.3, 0.4, 0.5])]);
+  }
+
+  #[test]
+  #[should_panic(expected = "movers need a field \"born_y\"")]
+  fn movers_without_a_place_to_start_panic() {
+    Mover::from_table(&Table::new(&["born_x"], vec![1.0]));
   }
 }

@@ -5,7 +5,8 @@ import { filter, take } from 'rxjs/operators';
 import { areaPoints, layerSheet, skinMaskFor, sliderValues, type SliderControl } from '@/src/lib/project/edit-sections';
 import { preloadFor } from '@/src/lib/editor/editor-preloads';
 import { ensureBase, editorPreview, showTool } from '@/src/lib/editor/editor-preview';
-import { hasOtherSteps, isStackDeferred, renderStackWithoutSlider, renderStepsAfterSlider } from '@/src/lib/editor/editor-replay';
+import { renderStackWithoutSlider } from '@/src/lib/editor/editor-render-cache';
+import { hasOtherSteps, isStackDeferred, renderStepsAfterSlider } from '@/src/lib/editor/editor-steps';
 import { withLayers } from '@/src/lib/beauty/layers';
 import { adjustmentKey, personAdjustmentTargets, scaledPersonBounds } from '@/src/lib/beauty/skin-adjustments';
 import { personSelection$, personSelection } from '@/src/state/person-selection';
@@ -99,7 +100,7 @@ export function useSliderPreview(p_control: SliderControl | undefined): ((values
         const full = !!p_control.deferred && isStackDeferred(key);
         if (rest.current.key !== others) {
           release(rest.current.image);
-          rest.current = { key: others, image: hasOtherSteps(key) ? renderStackWithoutSlider(key, true, full) : null };
+          rest.current = { key: others, image: hasOtherSteps(key) ? renderStackWithoutSlider(key, { beforeOnly: true, full }) : null };
         }
         showTool((photo, context) => {
           const person = scaledPersonBounds(

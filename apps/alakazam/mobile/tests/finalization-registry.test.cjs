@@ -27,8 +27,8 @@ function setUp(engine = fakeEngine(), extra = {}) {
   const warnings = [];
   const loaded = loadTs(
     'lib/native/finalization-registry.ts',
-    {},
-    { setTimeout: engine.setTimeout, console: { warn: (...args) => warnings.push(args) }, WeakMap, Set, globalThis: {} },
+    { '@/src/lib/log': { warn: (_key, ...message) => warnings.push(message) } },
+    { setTimeout: engine.setTimeout, WeakMap, Set, globalThis: {} },
   );
   const installed = loaded.installFinalizationRegistry(target);
   return { engine, target, installed, warnings, loaded };

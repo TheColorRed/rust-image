@@ -16,6 +16,7 @@ export const vaporwaveControl: MixedControl = {
   kind: 'mixed',
   key: 'action-vaporwave',
   label: 'Vaporwave',
+  examples: ['vaporwave', 'retro 80s aesthetic', 'synthwave sunset and grid', 'neon pink and purple retro'],
   thumb: photo => vaporwave(photo, 1, look([])),
   tool: (photo, [values]) => vaporwave(photo, values[1] ?? 1, look(values)),
   controls: [

@@ -1,4 +1,4 @@
-import { BehaviorSubject } from 'rxjs';
+import { pickerChannel, type PickRequest } from '@/src/state/picker-channel';
 
 /** A curve as it is edited: points `[x, y]`, with `x` the place along it from 0 (the start) to 1 (the end) and `y` the value, from the editor's `min` to `max`. Never empty. */
 export type CurveValue = [number, number][];
@@ -20,25 +20,11 @@ export type PickCurveOptions = {
   onChange?: (value: CurveValue) => void;
 };
 
-/** An open request for the editor, which the host (`CurvePickerHost`) shows and answers. `id` is new for each request. */
-export type CurvePickerRequest = { id: number; options: PickCurveOptions; resolve: (result: CurveValue | null) => void };
+/** An open request for the editor (see `pickerChannel`). */
+export type CurvePickerRequest = PickRequest<PickCurveOptions, CurveValue>;
 
-let nextRequestId = 0;
-
-/** The request the editor is open for, or nothing when it is closed. */
-export const curvePickerRequest = new BehaviorSubject<CurvePickerRequest | null>(null);
-export const curvePickerRequest$ = curvePickerRequest.asObservable();
+/** The curve editor, which `PickerHost` shows (in `App`) for whatever asks with `pickCurve`. */
+export const curvePicker = pickerChannel<PickCurveOptions, CurveValue>();
 
 /** Opens the curve editor and answers with the curve the person made on OK, or `null` on Cancel. Asking while it is open cancels the one before. */
-export const pickCurve = (options: PickCurveOptions): Promise<CurveValue | null> =>
-  new Promise(resolve => {
-    curvePickerRequest.value?.resolve(null);
-    curvePickerRequest.next({ id: nextRequestId++, options, resolve });
-  });
-
-/** Closes the editor and answers the request: the curve, or `null` for cancel. */
-export const finishCurvePick = (result: CurveValue | null) => {
-  const request = curvePickerRequest.value;
-  curvePickerRequest.next(null);
-  request?.resolve(result);
-};
+export const pickCurve = (options: PickCurveOptions) => curvePicker.pick(options);

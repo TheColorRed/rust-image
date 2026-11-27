@@ -330,6 +330,7 @@ impl Graph {
       let number = match &p_tensor.data {
         TensorData::F32(data) => data[at],
         TensorData::U8(data) => data[at] as f32,
+        TensorData::I64(data) => data[at] as f32,
       };
       (number / self.output_scale * 255.0).round().clamp(0.0, 255.0) as u8
     };

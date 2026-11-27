@@ -8,10 +8,10 @@ use abra::prelude::*;
 mod plan;
 mod swarm;
 
-pub use swarm::{PARTICLE_VALUES, Swarm, SwarmStyle};
+pub use swarm::{Swarm, SwarmStyle};
 
 pub mod prelude {
-  pub use super::{Emitter, PARTICLE_VALUES, ParticleSystem, Swarm, SwarmStyle, particle_system};
+  pub use super::{Emitter, ParticleSystem, Swarm, SwarmStyle, particle_system};
   pub use abra::animation::prelude::{Impulse, PoseNoise, Schedule, SpeedResponse};
   pub use abra::drawing::prelude::Blend;
   pub use abra::options::prelude::Effect;
@@ -507,7 +507,7 @@ impl ParticleSystem {
     let (width, height) = (p_surface.width, p_surface.height);
     // Where a luminance emitter's particles are born, found once for all of them from the pixels of the picture.
     let mut light = match (&self.emitter, p_origin, p_surface.source) {
-      (Emitter::Luminance(min), None, Some(source)) => p_rng.points_in_light(source, *min, self.count).into_iter(),
+      (Emitter::Luminance(min), None, Some(source)) => p_rng.points_in_light(source, *min, self.count).rows().map(|row| (row[0], row[1])).collect::<Vec<_>>().into_iter(),
       _ => Vec::new().into_iter(),
     };
     // An emission makes the things it says, and gives each its own random numbers, so a particle is the same whatever the time.

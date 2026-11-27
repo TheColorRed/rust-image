@@ -1,7 +1,6 @@
 import { devDebug, warn } from '@/src/lib/log';
 import { fitted, maskInEditFrame } from '@/src/lib/editor/editor-pictures';
 import type { AbraImage, AbraImageLike } from '@alakazam/mobile';
-import type { Image as AbraPixels } from '@abra/core/image';
 import type { MaskLike } from '@abra/core/mask';
 import { originalImage } from '@/src/state/session';
 import type { DataLike, Preloaded, Preloading, SliderControl } from '@/src/lib/project/edit-sections';

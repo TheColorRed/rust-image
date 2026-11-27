@@ -35,7 +35,7 @@ const reusableControls = (): Exclude<EditControl, { kind: 'group' | 'mixed' | 't
   );
 
 /** The controls a preset owns when it is applied. Missing values turn those controls off. */
-export const presetControlKeys = () => new Set(reusableControls().map(control => control.key));
+const presetControlKeys = () => new Set(reusableControls().map(control => control.key));
 
 /** Removes values aimed at a particular person: those ids only make sense on the photo where they were made. */
 export function portableRecipe(recipe: ProjectRecipe): ProjectRecipe {

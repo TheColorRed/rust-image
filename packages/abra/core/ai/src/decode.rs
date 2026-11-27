@@ -13,11 +13,13 @@
 //! | `instance-segmentation` | detections and mask prototypes (YOLO) | [`AiOutput::Instances`]: a box and mask for each |
 //! | `landmarks` | points and a presence score | [`AiOutput::Landmarks`] |
 //! | `image` | a picture (inpainting; read by the `graph` module) | [`AiOutput::Image`] |
+//! | `embedding` | what a text means, from a text model (read by the `text` module) | [`AiOutput::Embedding`] |
 
 use crate::{
   error::AiError,
   input::{Layout, Placement},
   manifest::Manifest,
+  text::Embedding,
 };
 use abra_core::{Image, PointF, TransformAlgorithm};
 use mask::Mask;
@@ -194,6 +196,8 @@ pub enum AiOutput {
   Depth(DepthMap),
   /// A picture, from a model that answers with one (`decoder: image`, read by the `graph` module).
   Image(Image),
+  /// What a text means, as numbers, from a text model (`decoder: embedding`, run with `AiModel::run_text`).
+  Embedding(Embedding),
 }
 
 /// Reads the class scores at each pixel of a model's output.

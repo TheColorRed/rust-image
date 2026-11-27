@@ -12,12 +12,14 @@ import { errorMessage } from '@/src/lib/utils/error-message';
 import { ownedImage } from '@/src/lib/native/native-image';
 import type { Project } from '@/src/lib/project/project-store';
 import { faceBoxes, people, skinMask } from '@/src/state/analysis';
-import { historyReady, openProject } from '@/src/state/project-session';
+import { openProject } from '@/src/state/project-session';
+import { sessionPhase } from '@/src/state/session';
 import { updateProject } from '@/src/state/projects';
 import { release } from '@/src/lib/native/native-handles';
-import { aiProgress } from '@/src/state/ai-progress';
+import { dropAiTask, finishAiTask, reportAiTask, startAiTask } from '@/src/state/ai-progress';
 import { EDIT_SECTIONS, leafControls } from '@/src/lib/project/edit-sections';
 import type { SliderControl } from '@/src/lib/project/edit-sections';
+import { sleep } from '@/src/lib/utils/sleep';
 
 // Every mask an AI model makes for the original is kept in one list on the project (`Project.masks`), one lossless gray WebP each, so
 // a project opens and replays with no model run. A mask has one name, and the name is the whole of how it is found: `skin`,
@@ -27,7 +29,7 @@ import type { SliderControl } from '@/src/lib/project/edit-sections';
 const GROUPS = { makeup: makeupMasks, subject: subjectMask } as const;
 
 /** Static app analyses plus plugin controls that opt into project-persisted masks. */
-export const analysisGroups = (): Map<string, NonNullable<SliderControl['preload']>> => {
+const analysisGroups = (): Map<string, NonNullable<SliderControl['preload']>> => {
   const groups = new Map<string, NonNullable<SliderControl['preload']>>(Object.entries(GROUPS));
   for (const section of EDIT_SECTIONS) {
     for (const control of leafControls(section.controls)) {
@@ -65,8 +67,6 @@ const writeMask = (mask: MaskSnapshot, file: string) => {
   }
 };
 
-const destroy = (mask: MaskLike) => release(mask);
-
 /** The project without the masks of one group (`makeup`), so the group is made again and saved over, like `rescanFaceMasks`. */
 export const withoutGroup = (project: Project, group: string): Project => ({
   ...project,
@@ -95,7 +95,7 @@ export async function loadSavedMasks(project: Project, photo: AbraImage, isCance
   };
   const saved = project.masks ?? [];
   const read = await Promise.all(saved.map(async ({ name, file }) => [name, await readMask(file, name === 'skin' || name.startsWith('person:'))] as const));
-  if (isCancelled()) return read.forEach(([, mask]) => destroy(mask));
+  if (isCancelled()) return read.forEach(([, mask]) => release(mask));
   const byName = Object.fromEntries(read);
   if (byName.skin) skinMask.next(byName.skin);
   // A project saved without a person's mask has no people to give back: they are found again, rather than kept without a mask.
@@ -198,11 +198,11 @@ export async function saveMasksInBackground() {
     do {
       saveAgain = false;
       const project = openProject.value;
-      if (!project || !historyReady.value) return;
+      if (!project || sessionPhase.value.kind !== 'ready') return;
       const steps = saveMasksSteps(project);
       let step = steps.next();
       while (!step.done) {
-        await new Promise<void>(resolve => setTimeout(resolve, 50));
+        await sleep(50);
         // The editor was closed, or the project saved or reset: start again from the new state, if there still is a project.
         if (openProject.value !== project) break;
         step = steps.next();
@@ -244,13 +244,13 @@ export async function saveMasksInBackground() {
  */
 export async function buildMasks(photo: AbraImage, isCancelled: () => boolean) {
   const progressKey = 'preload';
-  aiProgress.next({ ...aiProgress.value, [progressKey]: null });
+  startAiTask(progressKey);
   let stepIndex = 0;
   const stepCount = 2 + analysisGroups().size;
   try {
     const step = async (name: string, work: () => Promise<unknown>) => {
       if (isCancelled()) return;
-      aiProgress.next({ ...aiProgress.value, [progressKey]: stepIndex / stepCount });
+      reportAiTask(progressKey, stepIndex / stepCount);
       const started = Date.now();
       try {
         await work();
@@ -264,7 +264,7 @@ export async function buildMasks(photo: AbraImage, isCancelled: () => boolean) {
         // close the app, and what was only in memory would be found again.
         saveMasksInBackground();
         stepIndex++;
-        aiProgress.next({ ...aiProgress.value, [progressKey]: stepIndex / stepCount });
+        reportAiTask(progressKey, stepIndex / stepCount);
       }
     };
     if (!skinMask.value) await step('skin', () => detectSkin(photo));
@@ -280,10 +280,9 @@ export async function buildMasks(photo: AbraImage, isCancelled: () => boolean) {
     for (const [name, preload] of analysisGroups()) await step(name, () => buildAnalysis(preload, photo));
   } finally {
     if (isCancelled()) {
-      const { [progressKey]: _cancelled, ...others } = aiProgress.value;
-      aiProgress.next(others);
+      dropAiTask(progressKey);
     } else {
-      aiProgress.next({ ...aiProgress.value, [progressKey]: 1 });
+      finishAiTask(progressKey);
     }
   }
 }

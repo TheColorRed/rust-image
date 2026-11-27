@@ -12,7 +12,6 @@ export const liveSurface$ = liveSurface.asObservable();
 export const previewSourceImage = new BehaviorSubject<AbraImage | null>(null);
 export const previewSourceImage$ = previewSourceImage.asObservable();
 export const showingCheckpoint = new BehaviorSubject(false);
-export const showingCheckpoint$ = showingCheckpoint.asObservable();
 
 // #endregion
 

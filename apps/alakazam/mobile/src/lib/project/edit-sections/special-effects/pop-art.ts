@@ -77,6 +77,7 @@ export const popArtControl: MixedControl = {
   kind: 'mixed',
   key: 'action-pop-art',
   label: 'Pop Art',
+  examples: ['pop art', 'comic book dots', 'Andy Warhol style', 'halftone dots'],
   thumb: (photo, { preloaded }) =>
     popArt(
       photo,

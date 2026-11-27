@@ -5,6 +5,7 @@ export const glitchArtControl = {
   kind: 'slider',
   key: 'action-glitch-art',
   label: 'Glitch Art',
+  examples: ['glitch', 'make it look broken like a glitchy screen', 'digital distortion', 'VHS glitch'],
   sliderLabel: ['Strength', 'Horizontal', 'Vertical'],
   display: 'tabulated',
   min: [0, -20, -20],

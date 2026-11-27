@@ -6,6 +6,10 @@ The mobile app in `/apps/mobile` uses the Abra library for image manipulation th
 
 Mobile code follows the rules for applications and bindings in the `abra-library` skill's [applications document](../../abra-library/references/applications.md): the library does the work and the app is a thin caller, and these bindings expose only what the library has. In this binding layer a library tuple is an array and bad input panics, as the library does.
 
+### What is exported
+
+The bindings expose Abra's core crates only. The Rust crates in `packages/abra/plugins/*` are **Abra plugins**, add-ons for CLI-type tools, and are not exported through uniffi. An Alakazam plugin composes core operations through `@abra/core/*` and never calls an Abra plugin. See the `abra-library` skill.
+
 ### Building the bindings
 
 To build the Android bindings, run the following command from the root of the repository:

@@ -1,7 +1,8 @@
 import { BlendMode } from '@abra/core/blend';
 import { Color } from '@abra/core/color';
 import { Image, type ImageLike } from '@abra/core/image';
-import { Blend, sprites, type SpritesLike } from '@abra/core/sprites';
+import { Blend, SpriteBatch, sprites, type SpritesLike } from '@abra/core/sprites';
+import { Table } from '@abra/core/table';
 import { installedFamilies, renderText } from '@/src/lib/fonts/text-image';
 import { owning } from '@/src/lib/native/native-handles';
 
@@ -172,19 +173,20 @@ export const stripeOverlay = (photo: ImageLike, values: number[], placed: Partia
     const { strength, look, angle, sin, cos, ink, title, subtitle, centre, longStripe, shortThick, shortLength, under } = layoutStripes(keep, width, photoHeight, values, placed);
     if (strength <= 0) return;
 
-    // One sprite as the numbers the library takes: where, half its longer side, how solid, the tint (white leaves the picture as it is), how much
-    // it is turned, and the values that are not used.
-    const sprite = (x: number, y: number, longer: number) => [x, y, longer / 2, strength, 255, 255, 255, 1, angle, 0, 0, 0, 0, 1, 1, 0];
+    // One sprite as a row of a table: where, half its longer side, how solid and how much it is turned. The tint (white leaves the picture as it is) and
+    // the rest are the batch's, which is a hard edge and the picture.
+    const sprite = (x: number, y: number, longer: number) => keep(new Table(['x', 'y', 'size', 'opacity', 'rotation'], [x, y, longer / 2, strength, angle]));
     const normal = keep(Blend.mode(BlendMode.Normal));
+    const batchOf = (picture: ImageLike) => keep(keep(keep(keep(new SpriteBatch()).withBlend(normal)).withHardness(1)).withTexture(picture));
     let drawn: SpritesLike = keep(sprites());
     const add = (picture: ImageLike, x: number, y: number) => {
-      drawn = keep(drawn.addSpriteValues(sprite(x, y, Math.max(picture.width(), picture.height())), normal, picture));
+      drawn = keep(drawn.addSprites(sprite(x, y, Math.max(picture.width(), picture.height())), batchOf(picture)));
     };
     // A stripe picture has the stripe's shape at a small size, and the sprite scales it up; its size is the sprite's half longer side.
     const stripe = (rgb: Rgb, length: number, thick: number, x: number, y: number) => {
       const scale = STRIPE_PICTURE / Math.min(length, thick);
       const picture = keep(Image.newFromColor(Math.max(1, Math.round(length * scale)), Math.max(1, Math.round(thick * scale)), ink(rgb)));
-      drawn = keep(drawn.addSpriteValues(sprite(x, y, Math.max(length, thick)), normal, picture));
+      drawn = keep(drawn.addSprites(sprite(x, y, Math.max(length, thick)), batchOf(picture)));
     };
     stripe(look.stripe, longStripe.length, longStripe.thick, centre[0], centre[1]);
     if (subtitle && under) {

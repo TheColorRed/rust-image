@@ -3,6 +3,7 @@ import { errorCodes, isErrorWithCode, keepLocalCopy, pick, types } from '@react-
 import ImagePlus from 'lucide-react-native/icons/image-plus';
 import { useMemo, useRef, useState } from 'react';
 import { Alert, Button, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AssetImagePicker } from './asset-image-picker';
 import { Card, CardHeader } from './card';
 import { ProjectImagePicker } from './project-image-picker';
 
@@ -28,6 +29,8 @@ export interface FilePickerProps {
   source?: 'file-system' | 'projects' | 'both';
   /** A project to leave out of the project grid, such as the one being edited. */
   excludeProjectId?: string;
+  /** Images to choose from besides the device's files and the projects, such as the ones a plugin ships. Gives the picker a button for them. */
+  assets?: PickedImage[];
   style?: any;
 }
 
@@ -45,6 +48,7 @@ export function FilePicker({
   multiple = true,
   source = 'file-system',
   excludeProjectId,
+  assets,
   style,
 }: FilePickerProps) {
   const { colors } = useTheme();
@@ -70,9 +74,15 @@ export function FilePicker({
   const [selected, setSelected] = useState<PickedImage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [projectsOpen, setProjectsOpen] = useState(false);
+  const [assetsOpen, setAssetsOpen] = useState(false);
+  const hasAssets = !!assets?.length;
+  const fromProjects = source !== 'file-system';
+  const fromDevice = source !== 'projects';
 
-  /** The button: the device's chooser, or the project grid (which can hand over to the chooser when the source is both). */
-  const openPicker = source === 'file-system' ? openDevicePicker : () => setProjectsOpen(true);
+  /**
+   * The button: the device's chooser, or a grid (the projects, or else the assets) that has a button for each of the other places to choose from.
+   */
+  const openPicker = fromProjects ? () => setProjectsOpen(true) : hasAssets ? () => setAssetsOpen(true) : openDevicePicker;
 
   async function openDevicePicker() {
     if (picking.current) return;
@@ -144,19 +154,34 @@ export function FilePicker({
 
       {error && <Text style={styles.error}>{error}</Text>}
 
-      {source === 'file-system' ? null : (
+      {fromProjects ? (
         <ProjectImagePicker
           visible={projectsOpen}
           multiple={multiple}
           excludeId={excludeProjectId}
-          onBrowseDevice={source === 'both' ? openDevicePicker : undefined}
-          onPick={assets => {
-            setSelected(assets[assets.length - 1]);
-            onPick?.(assets);
+          onBrowseDevice={fromDevice ? openDevicePicker : undefined}
+          onBrowseAssets={hasAssets ? () => setAssetsOpen(true) : undefined}
+          onPick={picked => {
+            setSelected(picked[picked.length - 1]);
+            onPick?.(picked);
           }}
           onClose={() => setProjectsOpen(false)}
         />
-      )}
+      ) : null}
+      {hasAssets ? (
+        <AssetImagePicker
+          visible={assetsOpen}
+          multiple={multiple}
+          images={assets}
+          onBrowseDevice={fromDevice && !fromProjects ? openDevicePicker : undefined}
+          onBrowseProjects={fromProjects ? () => setProjectsOpen(true) : undefined}
+          onPick={picked => {
+            setSelected(picked[picked.length - 1]);
+            onPick?.(picked);
+          }}
+          onClose={() => setAssetsOpen(false)}
+        />
+      ) : null}
 
       {showPreview && selected && (
         <View style={styles.preview}>

@@ -23,6 +23,7 @@ import CircleQuestionMark from 'lucide-react-native/icons/circle-question-mark';
 import { Fragment, useMemo, useRef, useState, type ElementRef } from 'react';
 import { useObservable } from 'react-rx';
 import { Alert, Modal, NativeModules, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { errorMessage } from '@/src/lib/utils/error-message';
 
 /** The header over each card, by the name settings give their `card`. */
 const CARD_TITLES: Record<string, string> = {
@@ -50,7 +51,7 @@ export function SettingsScreen() {
       try {
         await NativeModules.MediaFile?.stopPluginDevServer?.();
       } catch (error) {
-        Alert.alert('Could not stop the development server', error instanceof Error ? error.message : String(error));
+        Alert.alert('Could not stop the development server', errorMessage(error));
         return;
       }
     }

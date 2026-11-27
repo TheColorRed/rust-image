@@ -18,6 +18,8 @@ export type PluginListing = {
   version: string;
   /** `false` keeps it out of the list until it is installed. */
   enabled: boolean;
+  /** The catalog makes it required: the app installs it on every device and it cannot be deleted (see `required-models`). */
+  required: boolean;
   /** Its archive to install and its SHA-256, as the catalog says. */
   archiveUrl: string;
   archiveSha256: string;
@@ -39,4 +41,3 @@ export type PluginProblem = { plugin: string; message: string };
 
 /** The plugins that could not be loaded the last time they were. Empty when all loaded. */
 export const pluginProblems = new BehaviorSubject<PluginProblem[]>([]);
-export const pluginProblems$ = pluginProblems.asObservable();

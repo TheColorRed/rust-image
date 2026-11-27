@@ -5,6 +5,7 @@ export const fadedFilmControl = {
   kind: 'slider',
   key: 'action-faded-film',
   label: 'Faded Film',
+  examples: ['faded film', 'old film look', 'like a disposable camera', 'expired film'],
   display: 'tabulated',
   sliderLabel: ['Strength', 'Warmth', 'Fade'],
   pillFormat: ['percent', 'signed', 'percent'],

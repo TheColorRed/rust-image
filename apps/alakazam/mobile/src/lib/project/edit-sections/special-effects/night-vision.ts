@@ -5,6 +5,7 @@ export const nightVisionControl = {
   kind: 'slider',
   key: 'action-night-vision',
   label: 'Night Vision',
+  examples: ['night vision', 'green night vision goggles', 'military night camera', 'green glowing night look'],
   sliderLabel: ['Strength', 'Grain', 'Brightness', 'Midtones', 'Vignette', 'Barrel', 'Scanlines'],
   display: 'tabulated',
   pillFormat: ['percent', 'percent', 'plain', 'plain', 'percent', 'signed', 'percent'],

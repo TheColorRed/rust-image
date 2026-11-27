@@ -22,9 +22,15 @@ const loaded = { exports: {} };
 // The sections and the native packages are not needed to read a control's settings, so they load as empty modules.
 // The cache of what a control preloads is a module of its own, and is loaded as it is.
 const analysisState = { analysisVersion: { value: 0, next(value) { this.value = value; } } };
-const preloads = loadTs('lib/editor/editor-preloads.ts', { '@/src/lib/editor/editor-pictures': { fitted: source => Object.assign(source.clone(), { width: () => source.width() }) }, '@abra/core/mask': { TransformAlgorithm: {} }, '@/src/state/analysis': analysisState });
+const preloads = loadTs('lib/editor/editor-preloads.ts', { '@/src/lib/editor/editor-pictures': { fitted: source => Object.assign(source.clone(), { width: () => source.width() }) }, '@abra/core/mask': { TransformAlgorithm: {} }, '@/src/state/analysis': analysisState, '@/src/state/session': { originalImage: { value: null } }, '@/src/lib/native/native-handles': loadTs('lib/native/native-handles.ts', { react: { useEffect() {}, useRef() {}, useState() {} } }, { __DEV__: false }) });
 const stubbed = specifier =>
-  specifier === '@/src/lib/editor/editor-preloads'
+  specifier.startsWith('@babel/runtime/helpers/')
+    ? require(specifier)
+    : specifier.startsWith('@/src/lib/project/edit-sections/') && specifier !== '@/src/lib/project/edit-sections/keys'
+    ? new Proxy({}, { get: () => ({ controls: [] }) }) // each section file has a section with no controls
+    : specifier === '@/src/state/control-traits'
+    ? { setControlTraits() {} }
+    : specifier === '@/src/lib/editor/editor-preloads'
     ? preloads
     : specifier.startsWith('.') || specifier.startsWith('@')
       ? {}
@@ -171,7 +177,7 @@ test('the scale is how much smaller an image is than the full-size photo, and ne
   assert.equal(scaleBetween(wide(1000), wide(0)), 1, 'and an empty one is not divided by');
 });
 
-test('a tool, an apply and a thumb are told the scale, which is 1 unless the editor says otherwise', () => {
+test('a tool is told the scale, which is 1 unless the editor says otherwise', () => {
   const told = [];
   const { image } = fakeImage();
   const record =
@@ -180,21 +186,10 @@ test('a tool, an apply and a thumb are told the scale, which is 1 unless the edi
       told.push([name, { scale: rest.at(-1).scale }]);
     };
   applySlider(single({ tool: record('tool') }), image, 5, 0.25);
-  applySlider(
-    single({
-      apply: (_image, _value, context) => {
-        told.push(['apply', { scale: context.scale }]);
-      },
-    }),
-    image,
-    5,
-    0.5,
-  );
   applyAction({ kind: 'action', key: 'a', label: 'A', tool: record('action tool') }, image, 0.125);
   applySlider(single({ tool: record('default') }), image, 5);
   assert.deepEqual(told, [
     ['tool', { scale: 0.25 }],
-    ['apply', { scale: 0.5 }],
     ['action tool', { scale: 0.125 }],
     ['default', { scale: 1 }],
   ]);

@@ -5,7 +5,7 @@ import { skinMaskSized } from '@/src/lib/ai/analysis';
 import { preloadFor } from '@/src/lib/editor/editor-preloads';
 import { withLayers, type Painting, type Sheet } from '@/src/lib/beauty/layers';
 import { type BlendMode } from '@abra/core/blend';
-import { type Image as AbraPixels, type ImageLike } from '@abra/core/image';
+import { type ImageLike } from '@abra/core/image';
 import { type MaskLike } from '@abra/core/mask';
 import { type AbraImageLike } from '@alakazam/mobile';
 import { adjustments } from '@/src/lib/project/edit-sections/adjustments';
@@ -20,9 +20,10 @@ import { sharpen } from '@/src/lib/project/edit-sections/sharpen';
 import { specialEffects } from '@/src/lib/project/edit-sections/special-effects';
 import { transform } from '@/src/lib/project/edit-sections/transform';
 import { release } from '@/src/lib/native/native-handles';
+import { clamp } from '@/src/lib/utils/clamp';
 
 /**
- * What a tool, a thumb or an `apply` is told besides the photo. The editor draws a photo shrunk to the screen and makes the
+ * What a tool or a thumb is told besides the photo. The editor draws a photo shrunk to the screen and makes the
  * same edit on the full-size photo later, so the photo it gets is not always the same size.
  */
 export type ToolContext = {
@@ -110,6 +111,17 @@ export type DataLike = ImageLike | MaskLike;
 /** What a `preload` can give back, before it is `Preloaded`: one image or mask, several, or nothing. */
 export type Preloading = void | DataLike | DataLike[] | Record<string, DataLike>;
 
+/** What every kind of control can have besides its own settings. */
+export type ControlExamples = {
+  /**
+   * Ways a person might ask for the control in their own words, such as `make a gradient`, so the app can find it from what they type (with
+   * the `text-embedding` model, see `lib/ai/find-control`). Each idea once, in plain words, not the same request reworded. Phrase some the
+   * way people ask ("make the whole photo black and white"), not only as names: the model weighs the shape of a sentence. `tests/routing.test.cjs`
+   * checks that requests find their control. A plugin's controls get theirs from its `plugin.yml`.
+   */
+  examples?: string[];
+};
+
 /**
  * A control whose value is applied once the user releases the slider.
  *
@@ -118,7 +130,7 @@ export type Preloading = void | DataLike | DataLike[] | Record<string, DataLike>
  * array (`min: [, 1]`) takes the default for that setting. The control's committed
  * value is then an array with one number for each slider, and its `tool` gets that array whenever any one slider moves.
  */
-export type SliderControl<T = unknown> = {
+export type SliderControl<T = unknown> = ControlExamples & {
   /** A slider control allows the user to select a value within a range by dragging a slider. */
   kind: 'slider';
   /** How to display multiple sliders: 'all' shows all sliders at once, 'tabulated' shows them in a table-like layout. */
@@ -176,13 +188,6 @@ export type SliderControl<T = unknown> = {
    */
   applyOnSelect?: boolean;
   /**
-   * Applies the slider's effect to an image. Without it, replaying the slider applies its `tool`. Only for a control with one
-   * slider: use `tool` for several.
-   *
-   * @deprecated - Use `tool` instead: it is written against the Abra library, supports several sliders, and is the one definition of the control.
-   */
-  apply?: (image: AbraImageLike, value: number, context: ToolContext) => void;
-  /**
    * A Vessel component to show in place of the plain slider, for a slider whose value is better picked another way; one for
    * each slider of a control that has several. The value is still 0 to 1 on the slider's scale. 'skin-tan' is the bar of tans;
    * 'hue' is the bar of colors and 'shade' the bar of shadow shades (a light tan to a dark
@@ -214,8 +219,7 @@ export type SliderControl<T = unknown> = {
    * A tool written against the Abra library (`@abra/core`). It gets an image that is its own to change: it can change it in
    * place and return nothing, which makes the changed image the result, or return a new image, which is then the result and
    * the image it was given is thrown away. It runs on a screen-sized copy while the slider is dragged and on the full image
-   * when the edit is replayed, so it is the one definition of the control. Use it for what the library can do and the effects
-   * old `apply` cannot.
+   * when the edit is replayed, so it is the one definition of the control.
    *
    * It gets the control's values as an array of `T`, which is `unknown` unless the control says otherwise, so a tool declares
    * the type it knows in its own parameters: `tool: (photo, [strength]: number[]) => vignette(photo, strength / 100)`. This is a
@@ -266,16 +270,10 @@ export type SliderControl<T = unknown> = {
 };
 
 /** A control that applies immediately on tap, with no parameters. */
-export type ActionControl = {
+export type ActionControl = ControlExamples & {
   kind: 'action';
   key: string;
   label: string;
-  /**
-   * Applies the action's effect to an image. Without it, replaying the action applies its `tool`.
-   *
-   * @deprecated - Use `tool` instead: it is written against the Abra library and is the one definition of the control.
-   */
-  apply?: (image: AbraImageLike, context: ToolContext) => void;
   /**
    * Controls sharing a group are mutually exclusive: applying one clears any other applied
    * control in the same group (across all sections). Ungrouped controls toggle independently.
@@ -300,6 +298,48 @@ export type ActionControl = {
   thumb?(photo: ImageLike, context: ToolContext): ImageLike | void;
 };
 
+/** One thing a tool's dialog asks for. The answer is under `name` in what `onApply` gets. */
+export type AskField =
+  /** Text, such as a description of what to make. */
+  | { kind: 'text'; name: string; label?: string; placeholder: string; optional?: boolean }
+  /** A whole number from `min` to `max`, starting at `value`. */
+  | { kind: 'number'; name: string; label: string; min: number; max: number; value: number }
+  /** One of `options`, starting at `value` (the first when there is none). */
+  | { kind: 'choice'; name: string; label: string; options: string[]; value?: string }
+  /** A picture from the device or a saved project. The answer is its file's path on the device. */
+  | { kind: 'picture'; name: string; label: string };
+
+/**
+ * A dialog that opens when the panel's button is tapped and asks for `fields`. Its own button, which says `button`, calls `onApply` with
+ * the answers by name, once every field that is not optional has one.
+ */
+export type Ask = { button: string; fields: AskField[] };
+
+/**
+ * The `area` panel: the person circles part of the photo and taps the tool's button, which calls `onApply` (with the answers to `ask`,
+ * when the tool asks for something). The circled area is `app.editor.area(key)`. It is cleared when the tool closes.
+ */
+export type AreaPanel = {
+  /** The words under the tool before anything is circled, and once something is. */
+  hint: { empty: string; circled: string };
+  /** The words on the photo while circling: for a new area, for adding to it, and for taking part back out. */
+  drawHint: { new: string; add: string; subtract: string };
+  /** The words on the panel's button. */
+  button: string;
+  /** What to ask for before the tool runs. */
+  ask?: Ask;
+};
+
+/** The `photo` panel: for a tool that works on the whole photo. Its button calls `onApply` (with the answers to `ask`, when it asks). */
+export type PhotoPanel = {
+  /** The words under the tool. */
+  hint: string;
+  /** The words on the panel's button. */
+  button: string;
+  /** What to ask for before the tool runs. */
+  ask?: Ask;
+};
+
 /**
  * A control with no value of its own to configure — tapping it hands off to a custom, on-image
  * interaction of the edit screen's own choosing (e.g. the blemish tool's reticle + button, or a
@@ -307,13 +347,17 @@ export type ActionControl = {
  * image effect. Unlike `ActionControl` it has no `apply`, since what it does isn't reusable across
  * controls — the screen dispatches on `key` to render and run the right one.
  */
-export type ToolControl<T = unknown> = {
+export type ToolControl<T = unknown> = ControlExamples & {
   kind: 'tool';
   key: string;
   label: string;
   /** Selects an app-provided panel by its registered identifier. */
   panel?: string;
-  /** Runs the tool's plugin-provided action when its custom panel asks to apply it. */
+  /** What the `area` panel shows for this tool (see `AreaPanel`). */
+  area?: AreaPanel;
+  /** What the `photo` panel shows for this tool (see `PhotoPanel`). */
+  photo?: PhotoPanel;
+  /** Runs the tool's plugin-provided action when its custom panel asks to apply it. The `area` and `photo` panels pass the answers to their `ask`, by name (an empty object when they ask nothing). */
   onApply?: (value?: unknown) => unknown;
   /**
    * A tool written against the Abra library (`@abra/core`), the same as a slider's: it gets an image that is its own to
@@ -333,7 +377,7 @@ export type ToolControl<T = unknown> = {
  * A control that opens a row of controls of its own, one level down: tapping it replaces the section's row with these, with a
  * way back. The controls inside may be any kind, so a group may hold groups.
  */
-export type GroupControl = {
+export type GroupControl = ControlExamples & {
   kind: 'group';
   key: string;
   label: string;
@@ -344,7 +388,7 @@ export type GroupControl = {
  * A row of controls of mixed kinds (slider, action, picker, ...): each control is one tab of the row, shown the way a tabulated
  * slider's sliders are. Tapping a tab opens that control. Its controls are part of the section, so they are found by `leafControls`.
  */
-export type MixedControl = {
+export type MixedControl = ControlExamples & {
   kind: 'mixed';
   key: string;
   label: string;
@@ -408,7 +452,7 @@ export type PickerItem = {
  * With `commitTo`, tapping an item saves its `value` as the value at `index` of the slider control with that key, after the
  * values the sliders already hold, and the marked item is the one whose value is saved.
  */
-export type PickerControl = {
+export type PickerControl = ControlExamples & {
   kind: 'picker';
   key: string;
   label: string;
@@ -426,22 +470,16 @@ export type PickerControl = {
 export type EditControl =
   (SliderControl | ActionControl | ToolControl | GroupControl | MixedControl | PickerControl) & { pluginId?: string };
 
-/**
- * Applies an action to `image`: its own `apply`, or else its tool.
- * The `apply` path is deprecated (see `ActionControl.apply`); use `tool`.
- */
+/** Applies an action's tool to `image`. */
 export const applyAction = (control: ActionControl, image: AbraImageLike, scale = 1) => {
-  const context: ToolContext = { scale };
-  if (control.apply) control.apply(image, context);
-  else if (control.tool) {
-    const photo = image.clone();
-    // The tool changed `photo` in place, or made a new image to use instead.
-    const returned = control.tool(photo, context) as ImageLike | undefined;
-    image.replaceWith(returned ?? photo);
-    // They are native images the garbage collector cannot see the size of.
-    release(photo);
-    if (returned) release(returned);
-  }
+  if (!control.tool) return;
+  const photo = image.clone();
+  // The tool changed `photo` in place, or made a new image to use instead.
+  const returned = control.tool(photo, { scale }) as ImageLike | undefined;
+  image.replaceWith(returned ?? photo);
+  // They are native images the garbage collector cannot see the size of.
+  release(photo);
+  if (returned) release(returned);
 };
 
 /** How a tabulated slider's pill shows its value (see `SliderControl.pillFormat`). */
@@ -558,9 +596,7 @@ export const sliderContext = (
   control: SliderControl,
   image: AbraImageLike,
   scale: number,
-  person?: ToolContext['person'],
-  others?: number[],
-  areas?: ToolContext['areas'],
+  { person, others, areas }: Pick<ToolContext, 'person' | 'others' | 'areas'> = {},
 ): ToolContext => ({
   scale,
   preloaded: control.preload ? preloadFor(control, image, image) : undefined,
@@ -571,7 +607,7 @@ export const sliderContext = (
 });
 
 /** Separates the rings of an area in its flat list. Points are clamped to 0 to 1, so this pair cannot be a real point. */
-export const AREA_RING_BREAK = -1;
+const AREA_RING_BREAK = -1;
 
 /** The rings of an area saved as a flat list of x and y fractions, or undefined when there is no area. Rings with no area are dropped. */
 export const areaPoints = (value: AdjustmentValue | undefined): number[][][] | undefined => {
@@ -592,13 +628,13 @@ export const encodeAreaRings = (rings: number[][][]): number[] => {
     .filter(ring => ring.length >= 3)
     .flatMap((ring, index) => [
       ...(index > 0 ? [AREA_RING_BREAK, AREA_RING_BREAK] : []),
-      ...ring.flatMap(([x, y]) => [Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, y))]),
+      ...ring.flatMap(([x, y]) => [clamp(x, 0, 1), clamp(y, 0, 1)]),
     ]);
   return flat.length > 0 ? flat : [0, 0, 0, 0, 0, 0];
 };
 
 /** The shoelace area of a ring of `[x, y]` points: positive when it winds counter-clockwise, negative when clockwise. */
-export const ringArea = (ring: number[][]): number =>
+const ringArea = (ring: number[][]): number =>
   ring.reduce((sum, [x, y], index) => {
     const [nextX, nextY] = ring[(index + 1) % ring.length];
     return sum + x * nextY - nextX * y;
@@ -623,26 +659,21 @@ export const layerSheet = (
   };
 };
 
-/**
- * Applies a slider at `value` to `image`: its own `apply`, or else its tool.
- * The `apply` path is deprecated (see `SliderControl.apply`); use `tool`.
- */
+/** Applies a slider at `value` to `image`: as a layer if it has one, or else with its tool. */
 export const applySlider = (
   control: SliderControl,
   image: AbraImageLike,
   value: AdjustmentValue,
   scale = 1,
-  person?: ToolContext['person'],
-  areas?: ToolContext['areas'],
+  { person, areas }: Pick<ToolContext, 'person' | 'areas'> = {},
 ) => {
   const values = sliderValues(control, value);
-  const context = sliderContext(control, image, scale, person, undefined, areas);
+  const context = sliderContext(control, image, scale, { person, areas });
   if (control.layer) {
     const laid = withLayers(image, [layerSheet(control, values, context)]);
     image.replaceWith(laid);
     release(laid);
-  } else if (control.apply) control.apply(image, values[0], context);
-  else if (control.tool) {
+  } else if (control.tool) {
     const photo = image.clone();
     // The tool changed `photo` in place, or made a new image to use instead.
     const returned = control.tool(photo, values, context) as ImageLike | undefined;

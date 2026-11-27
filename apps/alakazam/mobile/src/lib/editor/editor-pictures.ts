@@ -1,8 +1,8 @@
 import { type TimelineChange } from '@/src/lib/project/timeline';
+import type { Project } from '@/src/lib/project/project-store';
 import { cropPicture } from '@/src/lib/tools/crop';
 import { previewBox } from '@/src/state/gestures';
 import { timeline } from '@/src/state/history';
-import { openProject } from '@/src/state/project-session';
 import { previewSourceImage, showingCheckpoint } from '@/src/state/preview';
 import { originalImage } from '@/src/state/session';
 import { ResizeTarget } from '@abra/core/canvas';
@@ -81,22 +81,19 @@ export function shrunkOf(
   return next.image;
 }
 
-let persistedCropCount = 0;
+/** The crops the project was opened with, already part of the picture the session starts from, by the same objects each time so a held comparison can tell they are unchanged. */
+let startingCrops: (Project['savedCrops'][number] & { type: 'crop' })[] = [];
 
-/** The saved project crop prefix. The session timeline adds reversible crops after this baseline. */
-export const setPersistedCropCount = (count: number) => {
-  persistedCropCount = count;
+/** Sets the crops the session starts with: the project's saved ones when it opens, none when it is reset. The session's own crops are in the timeline. */
+export const setStartingCrops = (crops: Project['savedCrops']) => {
+  startingCrops = crops.map(crop => ({ type: 'crop' as const, ...crop }));
 };
 
-/** The saved project crops followed by crops in the current session's undo history. */
+/** The crops the session started with, followed by the crops in the current session's undo history. */
 export const appliedCrops = () => {
   const { entries, cursor } = timeline.value;
-  const saved = (openProject.value?.savedCrops?.slice(0, persistedCropCount) ?? []).map(crop => ({
-    type: 'crop' as const,
-    ...crop,
-  }));
   const current = entries.slice(0, cursor).flatMap(({ change }) => (change.type === 'crop' ? [change] : []));
-  return [...saved, ...current];
+  return [...startingCrops, ...current];
 };
 
 /** Names the applied crops, so something made for them can be kept until they change. */

@@ -8,6 +8,9 @@ const babel = require(
   }),
 );
 
+/** The logger every file writes to. A test does not read the log, so it is silent unless a test passes its own in `modules`. */
+const quietLog = new Proxy({}, { get: () => () => undefined });
+
 /**
  * Loads one TypeScript file of `src` with its real code and stand-ins for everything it imports: an import that is not in
  * `modules` fails the test, so a new import has to be dealt with. `globals` are the names the code reads without importing.
@@ -29,6 +32,7 @@ function loadTs(file, modules, globals = {}) {
     specifier => {
       // Babel's own helpers are real; every other import must be one of the stand-ins.
       if (specifier.startsWith('@babel/runtime/helpers/')) return require(specifier);
+      if (specifier === '@/src/lib/log' && !(specifier in modules)) return quietLog;
       assert.ok(specifier in modules, `${file} imports ${specifier}, which has no stand-in`);
       return modules[specifier];
     },
@@ -37,4 +41,4 @@ function loadTs(file, modules, globals = {}) {
   return loaded.exports;
 }
 
-module.exports = { loadTs };
+module.exports = { loadTs, quietLog };

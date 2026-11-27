@@ -1,10 +1,11 @@
 import { useTheme } from '@/src/lib/ui/theme';
 import { Text, View } from 'react-native';
+import { clamp } from '@/src/lib/utils/clamp';
 
 /** Labeled progress indicator for long-running tasks. `progress` is between 0 and 1. */
 export function ProgressBar({ progress, label, detail }: { progress: number; label: string; detail?: string }) {
   const { colors } = useTheme();
-  const boundedProgress = Math.max(0, Math.min(1, progress));
+  const boundedProgress = clamp(progress, 0, 1);
   const percent = Math.round(boundedProgress * 100);
 
   return (

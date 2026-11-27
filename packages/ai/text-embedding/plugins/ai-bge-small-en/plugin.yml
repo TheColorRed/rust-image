@@ -1,0 +1,21 @@
+$schema: https://alakazam-image-editor.s3.us-east-1.amazonaws.com/plugins/plugin.schema.json
+id: alakazam.bge-small-en
+name: Text meaning (English)
+version: 1.0.0
+description: Works out what an English text means, so the app can find the tool that does what a person typed.
+contributes:
+  models:
+    - id: text-embedding
+      title: Text meaning (English)
+      description: Works out what an English text means, so the app can find the tool that does what a person typed.
+      capabilities: [text-embedding]
+      subjects: [text]
+      model: bge_small_en_v1_5.onnx
+      manifest: bge_small_en_v1_5.yml
+files:
+  - path: bge_small_en_v1_5.onnx
+    sha256: 6c9c6101a956d62dfb5e7190c538226c0c5bb9cb27b651234b6df063ee7dbfe4
+  - path: bge_small_en_v1_5.yml
+    sha256: dc511460bf4d7d726191937970a4f5135f442c04e11800b38a0b946d04300e19
+  - path: tokenizer.json
+    sha256: d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66

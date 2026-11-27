@@ -29,8 +29,8 @@ export type PickedFile = {
 };
 /** Adds a native image picker to the plugin editor inspector. The callback receives the full list of copied local files each time images are added or removed. */
 export declare const inspector: {
-  /** Add a file picker. Set `source` to choose where images come from (`'file-system'` by default, `'projects'` for the app's saved projects, whose edited image is picked, or `'both'`), `multiple` to allow multiple files and `thumbs` to show image thumbnails. */
-  filePicker(label: string, options: { source?: 'file-system' | 'projects' | 'both'; multiple?: boolean; thumbs?: boolean; onPick(files: PickedFile[]): void }): void;
+  /** Add a file picker. Set `source` to choose where images come from (`'file-system'` by default, `'projects'` for the app's saved projects, whose edited image is picked, or `'both'`), `assets` to say where the plugin's own images are, as one place or several, each a folder (with the folders in it) or a file, named and laid out however the plugin likes (as in `app.assets.list`), which the user can choose from too, with a button for them beside the others (the `uri` of one of them is `file://` and then `app.assets.path` of its file), `multiple` to allow multiple files and `thumbs` to show image thumbnails. */
+  filePicker(label: string, options: { source?: 'file-system' | 'projects' | 'both'; assets?: string | string[]; multiple?: boolean; thumbs?: boolean; onPick(files: PickedFile[]): void }): void;
   /** Adds a heading to the plugin editor inspector, like an <h1> to <h6>. `level` defaults to 1. `back` shows a Back button with the heading and calls it when it is tapped: for the top of a sub-inspector, to return to the main one. */
   header(text: string, options?: { level?: 1 | 2 | 3 | 4 | 5 | 6; back?(): void }): void;
   /** Starts a foldable group in the plugin editor inspector. Every control added after it, up to the next `group`, is inside it, and tapping the group's title folds or unfolds them. Controls added before the first `group` are always showing. `open` is whether it starts unfolded, and defaults to false; once the person has tapped a group, their choice is kept while the editor is open. Pass `enabled` to put a checkbox in the title, ticked when it is true, for a group that is switched on and off as a whole (like a module of a particle system): `onToggle` gets the new value when it is tapped and the editor runs the plugin again after it. The title of a group that is off is dimmed, and its controls stay so they can still be set. */
@@ -172,6 +172,8 @@ export declare const app: {
   assets: {
     /** The path on the device of an asset, given its path relative to the plugin's folder (`'sprites/spark.png'`). Throws if the plugin shipped no such file. */
     path(relative: string): string;
+    /** The files at `where`, one place or several, each a folder the plugin shipped (with the folders in it) or a file, named and laid out however the plugin likes. They are paths relative to the plugin's folder in name order, each of which `path` accepts. Adding a file to a folder adds it here, so a plugin lets a person choose among its assets without naming them. A folder that is not there has none. */
+    list(where: string | string[]): string[];
   };
   /**
    * What the plugin keeps for itself across projects, as named text (write JSON): a particle maker's systems, so any project can use them
@@ -186,6 +188,10 @@ export declare const app: {
     read(name: string): string | undefined;
     /** Keeps `text` under `name`, replacing what was there. */
     write(name: string, text: string): void;
+    /** Copies the file at `source` (the `uri` of a picked file) into the saves as `name`, for a save that is not text, such as a sprite. At most 16 MB. */
+    importFile(name: string, source: string): void;
+    /** Where the save is on the device, to read it as a file (`Image.read`), or `undefined` when there is none with that name. */
+    pathOf(name: string): string | undefined;
     /** Removes a save. It does nothing when there is none with that name. */
     remove(name: string): void;
   };
@@ -358,7 +364,10 @@ export declare const app: {
   };
   /** Add completed edits to history and save editor changes. */
   history: {
-    /** Commit a plugin-defined retouch change to editor history. */
+    /**
+     * Commit a retouch to editor history after `editor.replaceImage`. A plugin tool commits `{ type: 'plugin-retouch', key, area, spots }`:
+     * its control key, what was circled (an `area` tool) and the parts of the photo it replaced (`areaSpots` of the circle, or `[]`).
+     */
     commitRetouch(change: { type: string; [key: string]: unknown }): void;
     /** Persist pending editor changes. */
     save(): Promise<void>;
@@ -473,7 +482,6 @@ export type SliderControl<T = unknown> = {
   defaultValue?: PerSlider<RangeSetting>;
   areaKeys?: string[];
   applyOnSelect?: boolean;
-  apply?: (image: Image, value: number, context: ToolContext) => void;
   picker?: PerSlider<'skin-tan' | 'hue' | 'shade' | 'glow' | 'infrared' | 'neon' | 'swatches'>;
   swatches?: { label: string; color: string; values: (number | undefined)[] }[];
   preload?: (photo: ImageLike) => Preloading | Promise<Preloading>;
@@ -497,19 +505,65 @@ export type ActionControl = {
   kind: 'action';
   key: string;
   label: string;
-  apply?: (image: Image, context: ToolContext) => void;
   group?: string;
   repeatable?: boolean;
   tool?(photo: ImageLike, context: ToolContext): ImageLike | void;
   deferred?: boolean;
   thumb?(photo: ImageLike, context: ToolContext): ImageLike | void;
 };
+/** One thing a tool's dialog asks for. The answer is under `name` in what `onApply` gets. */
+export type AskField =
+  /** Text, such as a description of what to make. */
+  | { kind: 'text'; name: string; label?: string; placeholder: string; optional?: boolean }
+  /** A whole number from `min` to `max`, starting at `value`. */
+  | { kind: 'number'; name: string; label: string; min: number; max: number; value: number }
+  /** One of `options`, starting at `value` (the first when there is none). */
+  | { kind: 'choice'; name: string; label: string; options: string[]; value?: string }
+  /** A picture from the device or a saved project. The answer is its file's path on the device. */
+  | { kind: 'picture'; name: string; label: string };
+
+/**
+ * A dialog that opens when the panel's button is tapped and asks for `fields`. Its own button, which says `button`, calls `onApply` with
+ * the answers by name, once every field that is not optional has one.
+ */
+export type Ask = { button: string; fields: AskField[] };
+
+/**
+ * The `area` panel: the person circles part of the photo and taps the tool's button, which calls `onApply` (with the answers to `ask`,
+ * when the tool asks for something). The circled area is `app.editor.area(key)`. It is cleared when the tool closes.
+ */
+export type AreaPanel = {
+  /** The words under the tool before anything is circled, and once something is. */
+  hint: { empty: string; circled: string };
+  /** The words on the photo while circling: for a new area, for adding to it, and for taking part back out. */
+  drawHint: { new: string; add: string; subtract: string };
+  /** The words on the panel's button. */
+  button: string;
+  /** What to ask for before the tool runs. */
+  ask?: Ask;
+};
+
+/** The `photo` panel: for a tool that works on the whole photo. Its button calls `onApply` (with the answers to `ask`, when it asks). */
+export type PhotoPanel = {
+  /** The words under the tool. */
+  hint: string;
+  /** The words on the panel's button. */
+  button: string;
+  /** What to ask for before the tool runs. */
+  ask?: Ask;
+};
+
 export type ToolControl<T = unknown> = {
   kind: 'tool';
   key: string;
   label: string;
   /** Selects an app-provided panel for this tool, when needed. */
   panel?: string;
+  /** What the `area` panel shows for this tool. */
+  area?: AreaPanel;
+  /** What the `photo` panel shows for this tool (see `PhotoPanel`). */
+  photo?: PhotoPanel;
+  /** The panel's action. The `area` and `photo` panels pass the answers to their `ask`, by name (an empty object when they ask nothing). */
   onApply?: (value?: unknown) => unknown;
   tool?(photo: ImageLike, value: T[], context: ToolContext): ImageLike | void;
   thumb?(photo: ImageLike, context: ToolContext): ImageLike | void;

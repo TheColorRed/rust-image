@@ -5,6 +5,7 @@ export const bleachBypassControl = {
   kind: 'slider',
   key: 'action-bleach-bypass',
   label: 'Bleach Bypass',
+  examples: ['bleach bypass', 'gritty desaturated movie look', 'harsh silver film look', 'war movie look'],
   min: 0,
   max: 1,
   step: 0.01,

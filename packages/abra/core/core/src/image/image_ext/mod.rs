@@ -51,7 +51,7 @@ impl ImageExt for Image {
   }
 
   fn write(&self, p_file: impl AsRef<Path>, p_options: impl Into<Option<WriterOptions>>) -> Result<(), String> {
-    writer(p_file).with_options(p_options).save(self)
+    writer(p_file).with_options(p_options).save(self).map(|_| ())
   }
 
   fn size(&self) -> Size {

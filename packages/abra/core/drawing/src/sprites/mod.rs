@@ -6,13 +6,12 @@ mod draw;
 mod gpu;
 
 use crate::Blend;
-use abra_core::Image;
+use abra_core::{Image, Table};
+use rayon::prelude::*;
 use abra_core::image::effect::{Effect, Options};
 use abra_core::image::gpu::GpuProcessor;
 
 pub use gpu::{SPRITE_MAX_WORDS, SPRITE_WORDS, TRAIL_POINT_WORDS, TRAIL_WORDS};
-
-// (SPRITE_VALUES and TRAIL_POINT_VALUES, below, are the lists of numbers `add_sprite_values` and `add_trail_values` take.)
 
 /// One sprite: where it is, how big, how opaque and what color, in pixels of the image.
 #[derive(Clone, Debug)]
@@ -230,68 +229,190 @@ impl Sprites {
   }
 }
 
-/// How many numbers describe one sprite in [`Sprites::add_sprite_values`]: `x`, `y`, `size`, `opacity`, `red`, `green`, `blue` (0 to 255),
-/// `hardness`, `rotation`, then `1.0` and the point `x`, `y` when its color is read from the image there (`0.0` and two zeros when not), then
-/// `stretch`, and the `columns`, `rows` and `frame` of a texture that is a grid of frames (`1`, `1` and `0` for one that is not).
-pub const SPRITE_VALUES: usize = 16;
+/// What a batch of sprites shares when it is added with [`Sprites::add_sprites`]: how they are blended, the picture they are drawn as, and the
+/// values a sprite gets when its row of the table has no field for them.
+#[derive(Clone, Debug)]
+pub struct SpriteBatch {
+  blend: Blend,
+  texture: Option<Image>,
+  hardness: f32,
+  columns: u32,
+  rows: u32,
+  picture_color: bool,
+}
 
-/// How many numbers describe one trail point in [`Sprites::add_trail_values`]: `x`, `y`, `width`, `opacity`, `red`, `green`, `blue` (0 to 255).
-pub const TRAIL_POINT_VALUES: usize = 7;
+impl Default for SpriteBatch {
+  fn default() -> Self {
+    SpriteBatch { blend: Blend::default(), texture: None, hardness: 0.0, columns: 1, rows: 1, picture_color: false }
+  }
+}
 
-impl Sprites {
-  /// Adds many sprites that share a blend and a texture from one list of numbers, [`SPRITE_VALUES`] for each, so whoever works out thousands of
-  /// sprites does not have to make an object for every one. It adds them after the sprites already there, and leaves out a sprite that has a
-  /// number that is not real, as [`with_sprites`](Sprites::with_sprites) does.
-  ///
-  /// # Panics
-  /// When the length of `p_values` is not a whole number of sprites.
-  pub fn add_sprite_values(mut self, p_values: &[f32], p_blend: impl Into<Blend>, p_texture: Option<Image>) -> Self {
-    assert!(p_values.len() % SPRITE_VALUES == 0, "a sprite is {SPRITE_VALUES} numbers");
-    let blend = p_blend.into();
-    for value in p_values.chunks_exact(SPRITE_VALUES) {
-      let mut sprite = Sprite::new(value[0], value[1], value[2])
-        .with_opacity(value[3])
-        .with_color((value[4].clamp(0.0, 255.0) as u8, value[5].clamp(0.0, 255.0) as u8, value[6].clamp(0.0, 255.0) as u8))
-        .with_hardness(value[7])
-        .with_rotation(value[8])
-        .with_blend(blend);
-      if value[9] != 0.0 {
-        sprite = sprite.with_color_from_image_at(value[10], value[11]);
-      }
-      sprite = sprite.with_stretch(value[12]).with_frame(value[13].max(1.0) as u32, value[14].max(1.0) as u32, value[15].max(0.0) as u32);
-      sprite.texture = p_texture.clone();
-      if sprite.is_real() {
-        self.sprites.push(sprite);
-      }
-    }
+impl SpriteBatch {
+  /// A batch of soft dots, blended normally.
+  pub fn new() -> Self {
+    SpriteBatch::default()
+  }
+
+  /// How the sprites are blended with what is under them.
+  pub fn with_blend(mut self, p_blend: impl Into<Blend>) -> Self {
+    self.blend = p_blend.into();
     self
   }
 
-  /// Adds many trails that share a hardness and a blend from one list of numbers: `p_lengths` says how many points each trail has, and
-  /// `p_values` has [`TRAIL_POINT_VALUES`] for each point, trail after trail. A trail that has a number that is not real is left out.
+  /// The picture the sprites are drawn as, instead of a soft dot.
+  pub fn with_texture(mut self, p_texture: Image) -> Self {
+    self.texture = Some(p_texture);
+    self
+  }
+
+  /// How hard the edge of a dot is, from 0.0 (soft) to 1.0 (hard), for a sprite whose row has no `hardness` field.
+  pub fn with_hardness(mut self, p_hardness: f32) -> Self {
+    self.hardness = p_hardness;
+    self
+  }
+
+  /// Treats the texture as a grid of frames, `p_columns` across and `p_rows` down. A row's `frame` field says which one it shows.
+  pub fn with_frames(mut self, p_columns: u32, p_rows: u32) -> Self {
+    self.columns = p_columns.max(1);
+    self.rows = p_rows.max(1);
+    self
+  }
+
+  /// Whether each sprite takes its color from the image at the place it was born, which its row gives in the `born_x` and `born_y` fields, instead of
+  /// from its own `red`, `green` and `blue`.
+  pub fn with_picture_color(mut self, p_picture_color: bool) -> Self {
+    self.picture_color = p_picture_color;
+    self
+  }
+}
+
+/// What a batch of trails shares when it is added with [`Sprites::add_trails`]: how they are blended and how hard their edge is.
+#[derive(Clone, Debug)]
+pub struct TrailBatch {
+  blend: Blend,
+  hardness: f32,
+}
+
+impl Default for TrailBatch {
+  fn default() -> Self {
+    TrailBatch { blend: Blend::default(), hardness: 0.5 }
+  }
+}
+
+impl TrailBatch {
+  /// A batch of trails with a soft edge, blended normally.
+  pub fn new() -> Self {
+    TrailBatch::default()
+  }
+
+  /// How the trails are blended with what is under them.
+  pub fn with_blend(mut self, p_blend: impl Into<Blend>) -> Self {
+    self.blend = p_blend.into();
+    self
+  }
+
+  /// From 0.0 (a soft fade) to 1.0 (a hard edge).
+  pub fn with_hardness(mut self, p_hardness: f32) -> Self {
+    self.hardness = p_hardness;
+    self
+  }
+}
+
+impl Sprites {
+  /// Adds many sprites from a [`Table`], a row for each, so whoever works out thousands of sprites does not have to make an object for every one,
+  /// and a table that came from another library call is drawn without its numbers being copied out and back. It adds them after the sprites already
+  /// there, and leaves out a sprite that has a number that is not real, as [`with_sprites`](Sprites::with_sprites) does.
+  ///
+  /// The table is read by field name, so it can hold more fields than are used, in any order. The fields are:
+  /// - `x`, `y` and `size` (the radius of a dot, or half the longer side of a texture), which every table has.
+  /// - `opacity` (1.0 when it has none), `red`, `green` and `blue` (0 to 255, 255 when it has none), `rotation` in degrees (0.0), `stretch` (0.0) and
+  ///   `frame` (a whole number, 0), and `hardness` (the batch's), each of which a table may leave out.
+  /// - `born_x` and `born_y`, the place the color is read from when the batch takes its color from the image.
+  ///
+  /// - `p_table`: The sprites.
+  /// - `p_batch`: What they share: the blend, the texture, the frame grid and the values a row that has no field for them gets.
   ///
   /// # Panics
-  /// When the lengths and the values do not agree.
-  pub fn add_trail_values(mut self, p_values: &[f32], p_lengths: &[u32], p_hardness: f32, p_blend: impl Into<Blend>) -> Self {
-    let total: usize = p_lengths.iter().map(|length| *length as usize).sum();
-    assert!(p_values.len() == total * TRAIL_POINT_VALUES, "a trail point is {TRAIL_POINT_VALUES} numbers, and the lengths add up to {total} points");
-    let blend = p_blend.into();
-    let mut points = p_values.chunks_exact(TRAIL_POINT_VALUES);
-    for length in p_lengths {
-      let trail_points: Vec<TrailPoint> = points
-        .by_ref()
-        .take(*length as usize)
-        .map(|value| {
-          TrailPoint::new(value[0], value[1], value[2])
-            .with_opacity(value[3])
-            .with_color((value[4].clamp(0.0, 255.0) as u8, value[5].clamp(0.0, 255.0) as u8, value[6].clamp(0.0, 255.0) as u8))
-        })
-        .collect();
-      let trail = SpriteTrail::new(trail_points).with_hardness(p_hardness).with_blend(blend);
-      if trail.hardness.is_finite() && trail.points.iter().all(TrailPoint::is_real) {
-        self.trails.push(trail);
+  /// When the table has no `x`, `y` or `size` field, or the batch takes its color from the image and the table has no `born_x` and `born_y`.
+  pub fn add_sprites(mut self, p_table: &Table, p_batch: SpriteBatch) -> Self {
+    let need = |name: &str| {
+      p_table.field_index(name).unwrap_or_else(|| panic!("sprites need a field {name:?}, and the table has {:?}", p_table.fields()))
+    };
+    let (x, y, size) = (need("x"), need("y"), need("size"));
+    let born = p_batch.picture_color.then(|| (need("born_x"), need("born_y")));
+    let [opacity, red, green, blue, hardness, rotation, stretch, frame] =
+      ["opacity", "red", "green", "blue", "hardness", "rotation", "stretch", "frame"].map(|name| p_table.field_index(name));
+    let batch = &p_batch;
+    let made: Vec<Sprite> = p_table
+      .values()
+      .par_chunks_exact(p_table.stride())
+      .map(|row| {
+        let read = |at: Option<usize>, default: f32| at.map_or(default, |at| row[at]);
+        let channel = |at: Option<usize>| read(at, 255.0).clamp(0.0, 255.0) as u8;
+        let mut sprite = Sprite::new(row[x], row[y], row[size])
+          .with_opacity(read(opacity, 1.0))
+          .with_color((channel(red), channel(green), channel(blue)))
+          .with_hardness(read(hardness, batch.hardness))
+          .with_rotation(read(rotation, 0.0))
+          .with_blend(batch.blend);
+        if let Some((born_x, born_y)) = born {
+          sprite = sprite.with_color_from_image_at(row[born_x], row[born_y]);
+        }
+        sprite = sprite.with_stretch(read(stretch, 0.0)).with_frame(batch.columns, batch.rows, read(frame, 0.0).max(0.0) as u32);
+        sprite.texture = batch.texture.clone();
+        sprite
+      })
+      .filter(Sprite::is_real)
+      .collect();
+    self.sprites.extend(made);
+    self
+  }
+
+  /// Adds many trails from a [`Table`] of their points, so whoever works out thousands of trails does not have to make an object for every one.
+  /// The points of a trail are rows one after the other, from its tail to its head, and a change in the `trail` field starts the next trail. A trail
+  /// that has a number that is not real is left out.
+  ///
+  /// The fields are `x`, `y`, `size` (half the width of the trail there, as the `size` of a sprite is half its width) and `trail`, which every table has,
+  /// and `opacity` (1.0 when it has none), `red`, `green` and `blue` (0 to 255, 255 when it has none), which a table may leave out.
+  /// - `p_table`: The points.
+  /// - `p_batch`: What the trails share: the blend and the hardness.
+  ///
+  /// # Panics
+  /// When the table has no `x`, `y`, `size` or `trail` field.
+  pub fn add_trails(mut self, p_table: &Table, p_batch: TrailBatch) -> Self {
+    let need = |name: &str| {
+      p_table.field_index(name).unwrap_or_else(|| panic!("trail points need a field {name:?}, and the table has {:?}", p_table.fields()))
+    };
+    let (x, y, size, trail) = (need("x"), need("y"), need("size"), need("trail"));
+    let [opacity, red, green, blue] = ["opacity", "red", "green", "blue"].map(|name| p_table.field_index(name));
+    // Where each trail starts and ends among the rows: a trail is the rows in a row that have the same `trail`.
+    let rows: Vec<&[f32]> = p_table.rows().collect();
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    for at in 1..=rows.len() {
+      if at == rows.len() || rows[at][trail] != rows[start][trail] {
+        ranges.push(start..at);
+        start = at;
       }
     }
+    let batch = &p_batch;
+    let made: Vec<SpriteTrail> = ranges
+      .par_iter()
+      .map(|range| {
+        let points = rows[range.clone()]
+          .iter()
+          .map(|row| {
+            let read = |at: Option<usize>| at.map_or(255.0, |at| row[at]).clamp(0.0, 255.0) as u8;
+            TrailPoint::new(row[x], row[y], row[size] * 2.0)
+              .with_opacity(opacity.map_or(1.0, |at| row[at]))
+              .with_color((read(red), read(green), read(blue)))
+          })
+          .collect();
+        SpriteTrail::new(points).with_hardness(batch.hardness).with_blend(batch.blend)
+      })
+      .filter(|trail| trail.hardness.is_finite() && trail.points.iter().all(TrailPoint::is_real))
+      .collect();
+    self.trails.extend(made);
     self
   }
 }
@@ -341,9 +462,9 @@ mod tests {
     assert_eq!(&image.rgba()[at..at + 3], born.as_slice());
   }
 
-  #[test]
-  fn sprites_and_trails_from_lists_of_numbers_draw_what_the_objects_draw() {
-    let by_objects = sprites()
+  /// The two sprites and the one trail the table tests draw, made as objects.
+  fn by_objects() -> Sprites {
+    sprites()
       .with_sprites(vec![
         Sprite::new(4.5, 5.5, 3.0).with_opacity(0.5).with_color((200, 10, 30)).with_hardness(0.5).with_rotation(20.0),
         Sprite::new(11.5, 9.5, 2.0).with_color_from_image_at(3.5, 2.5),
@@ -351,21 +472,81 @@ mod tests {
       .with_trails(vec![
         SpriteTrail::new(vec![TrailPoint::new(1.0, 1.0, 3.0), TrailPoint::new(14.0, 3.0, 5.0).with_opacity(0.6).with_color((9, 99, 199))])
           .with_hardness(0.8),
-      ]);
-    let by_numbers = sprites()
-      .add_sprite_values(
-        &[
-          4.5, 5.5, 3.0, 0.5, 200.0, 10.0, 30.0, 0.5, 20.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 11.5, 9.5, 2.0, 1.0, 255.0, 255.0, 255.0, 0.0, 0.0, 1.0, 3.5, 2.5,
-          0.0, 1.0, 1.0, 0.0,
-        ],
-        Blend::default(),
-        None,
+      ])
+  }
+
+  fn drawn(p_sprites: Sprites) -> Vec<u8> {
+    let mut image = picture();
+    p_sprites.apply_on_cpu(&mut image);
+    image.rgba().to_vec()
+  }
+
+  #[test]
+  fn sprites_and_trails_from_tables_draw_what_the_objects_draw() {
+    let by_tables = sprites()
+      .add_sprites(
+        &Table::new(&["x", "y", "size", "opacity", "red", "green", "blue", "hardness", "rotation"], vec![4.5, 5.5, 3.0, 0.5, 200.0, 10.0, 30.0, 0.5, 20.0]),
+        SpriteBatch::new(),
       )
-      .add_trail_values(&[1.0, 1.0, 3.0, 1.0, 255.0, 255.0, 255.0, 14.0, 3.0, 5.0, 0.6, 9.0, 99.0, 199.0], &[2], 0.8, Blend::default());
-    let (mut a, mut b) = (picture(), picture());
-    by_objects.apply_on_cpu(&mut a);
-    by_numbers.apply_on_cpu(&mut b);
-    assert_eq!(a.rgba(), b.rgba());
+      // The color of this one is read from the image where it was born, which the whole batch says.
+      .add_sprites(&Table::new(&["x", "y", "size", "born_x", "born_y"], vec![11.5, 9.5, 2.0, 3.5, 2.5]), SpriteBatch::new().with_picture_color(true))
+      .add_trails(
+        &Table::new(
+          &["x", "y", "size", "opacity", "red", "green", "blue", "trail"],
+          vec![1.0, 1.0, 1.5, 1.0, 255.0, 255.0, 255.0, 0.0, 14.0, 3.0, 2.5, 0.6, 9.0, 99.0, 199.0, 0.0],
+        ),
+        TrailBatch::new().with_hardness(0.8),
+      );
+    assert_eq!(drawn(by_objects()), drawn(by_tables));
+  }
+
+  #[test]
+  fn the_order_of_the_fields_does_not_matter_and_a_field_that_is_left_out_is_a_default() {
+    // The same first sprite with its fields the other way round, a field a reader does not use, and the opacity (1.0) left out.
+    let reversed = Table::new(&["unused", "rotation", "blue", "green", "red", "size", "y", "x"], vec![99.0, 20.0, 30.0, 10.0, 200.0, 3.0, 5.5, 4.5]);
+    let objects = sprites().with_sprites(vec![Sprite::new(4.5, 5.5, 3.0).with_color((200, 10, 30)).with_rotation(20.0)]);
+    assert_eq!(drawn(objects), drawn(sprites().add_sprites(&reversed, SpriteBatch::new())));
+  }
+
+  #[test]
+  fn a_batch_gives_the_hardness_the_texture_and_the_frame_grid_to_every_row() {
+    let texture = picture();
+    let table = Table::new(&["x", "y", "size", "frame"], vec![5.5, 5.5, 3.0, 1.0, 11.5, 9.5, 3.0, 0.0]);
+    let by_tables = sprites().add_sprites(&table, SpriteBatch::new().with_texture(texture.clone()).with_hardness(1.0).with_frames(2, 1));
+    let by_objects = sprites().with_sprites(vec![
+      Sprite::new(5.5, 5.5, 3.0).with_hardness(1.0).with_texture(texture.clone()).with_frame(2, 1, 1),
+      Sprite::new(11.5, 9.5, 3.0).with_hardness(1.0).with_texture(texture).with_frame(2, 1, 0),
+    ]);
+    assert_eq!(drawn(by_objects), drawn(by_tables));
+  }
+
+  #[test]
+  fn a_change_of_the_trail_field_starts_the_next_trail_and_the_size_is_half_the_width() {
+    let two = Table::new(&["x", "y", "size", "trail"], vec![1.0, 1.0, 1.0, 7.0, 14.0, 3.0, 2.0, 7.0, 2.0, 12.0, 1.5, 8.0, 12.0, 14.0, 2.5, 8.0]);
+    let by_tables = sprites().add_trails(&two, TrailBatch::new());
+    let by_objects = sprites().with_trails(vec![
+      SpriteTrail::new(vec![TrailPoint::new(1.0, 1.0, 2.0), TrailPoint::new(14.0, 3.0, 4.0)]),
+      SpriteTrail::new(vec![TrailPoint::new(2.0, 12.0, 3.0), TrailPoint::new(12.0, 14.0, 5.0)]),
+    ]);
+    assert_eq!(drawn(by_objects), drawn(by_tables));
+  }
+
+  #[test]
+  #[should_panic(expected = "sprites need a field \"size\"")]
+  fn sprites_without_a_size_are_refused() {
+    sprites().add_sprites(&Table::new(&["x", "y"], vec![1.0, 2.0]), SpriteBatch::new());
+  }
+
+  #[test]
+  #[should_panic(expected = "need a field \"born_x\"")]
+  fn a_batch_that_takes_the_color_from_the_image_needs_the_place_it_was_born() {
+    sprites().add_sprites(&Table::new(&["x", "y", "size"], vec![1.0, 2.0, 3.0]), SpriteBatch::new().with_picture_color(true));
+  }
+
+  #[test]
+  #[should_panic(expected = "trail points need a field \"trail\"")]
+  fn trail_points_without_a_trail_field_are_refused() {
+    sprites().add_trails(&Table::new(&["x", "y", "size"], vec![1.0, 2.0, 3.0]), TrailBatch::new());
   }
 
   #[test]

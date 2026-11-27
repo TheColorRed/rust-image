@@ -12,7 +12,7 @@ const src = path.join(__dirname, '..', 'src');
 const reRun = [
   /^@\/src\/lib\/edit-sections$/,
   /^@\/src\/lib\/edit-sections\/(?!keys$)/,
-  /^@\/src\/lib\/editor\/editor-(replay|history|session|live)$/,
+  /^@\/src\/lib\/editor\/editor-(replay|history|session|live|steps|render-cache|section-thumbnails)$/,
   /^@\/src\/effects\//,
 ];
 const stable = [

@@ -1,39 +1,17 @@
-import {
-  addPluginColor,
-  addPluginFilePicker,
-  addPluginFontPicker,
-  addPluginCurve,
-  addPluginGradient,
-  addPluginGroup,
-  addPluginHeader,
-  addPluginSubmenu,
-  type PluginSubmenuOptions,
-  type PluginCurveOptions,
-  type PluginGradientOptions,
-  type PluginGroupOptions,
-  addPluginNumber,
-  addPluginSelect,
-  addPluginSize,
-  addPluginSlider,
-  addPluginText,
-  addPluginToggle,
-  type PluginColorOptions,
-  type PluginFilePickerOptions,
-  type PluginFontPickerOptions,
-  type PluginPicturesOptions,
-  addPluginPictures,
-  type PluginHeaderOptions,
-  type PluginNumberOptions,
-  type PluginSelectOptions,
-  type PluginSizeOptions,
-  type PluginSliderOptions,
-  type PluginTextOptions,
-  type PluginToggleOptions,
-} from '@/src/lib/plugins/plugin-inspector';
+import { pluginInspectorApi, type PluginInspectorApi } from '@/src/lib/plugins/plugin-inspector';
 import { holdsNotReal, warnNotReal } from '@/src/lib/plugins/plugin-values';
 import type { ScriptModules } from '@/src/lib/plugins/plugin-script';
 import * as sdk from '@/src/lib/plugins/sdk-runtime';
-import { pluginAssetPath, pluginSaveList, pluginSaveRead, pluginSaveRemove, pluginSaveWrite } from '@alakazam/mobile';
+import {
+  pluginAssetList,
+  pluginAssetPath,
+  pluginSaveImport,
+  pluginSaveList,
+  pluginSavePathOf,
+  pluginSaveRead,
+  pluginSaveRemove,
+  pluginSaveWrite,
+} from '@alakazam/mobile';
 import * as abra from '@abra/core';
 import * as adjustments from '@abra/core/adjustments';
 import * as animation from '@abra/core/animation';
@@ -48,8 +26,8 @@ import * as geometry from '@abra/core/geometry';
 import * as gradient from '@abra/core/gradient';
 import * as image from '@abra/core/image';
 import * as mask from '@abra/core/mask';
-import * as particles from '@abra/core/particles';
 import * as sprites from '@abra/core/sprites';
+import * as table from '@abra/core/table';
 import * as tools from '@abra/core/tools';
 import * as transform from '@abra/core/transform';
 import * as typography from '@abra/core/typography';
@@ -74,8 +52,8 @@ const BASE_PLUGIN_MODULES: ScriptModules = {
   '@abra/core/gradient': gradient,
   '@abra/core/image': image,
   '@abra/core/mask': mask,
-  '@abra/core/particles': particles,
   '@abra/core/sprites': sprites,
+  '@abra/core/table': table,
   '@abra/core/tools': tools,
   '@abra/core/transform': transform,
   '@abra/core/typography': typography,
@@ -86,39 +64,7 @@ const BASE_PLUGIN_MODULES: ScriptModules = {
 export const pluginModules = (
   pluginId: string,
   subscriptions: Subscription,
-  inspector: {
-    filePicker: (label: string, options: PluginFilePickerOptions) => void;
-    slider: (label: string, options: PluginSliderOptions) => void;
-    header: (text: string, options?: PluginHeaderOptions) => void;
-    group: (label: string, options?: PluginGroupOptions) => void;
-    gradient: (label: string, options?: PluginGradientOptions) => void;
-    curve: (label: string, options?: PluginCurveOptions) => void;
-    submenu: (label: string, options?: PluginSubmenuOptions) => void;
-    size: (label: string, options?: PluginSizeOptions) => void;
-    select: (label: string, options: PluginSelectOptions) => void;
-    number: (label: string, options?: PluginNumberOptions) => void;
-    toggle: (label: string, options?: PluginToggleOptions) => void;
-    color: (label: string, options?: PluginColorOptions) => void;
-    text: (label: string, options?: PluginTextOptions) => void;
-    fontPicker: (label: string, options?: PluginFontPickerOptions) => void;
-    pictures: (label: string, options: PluginPicturesOptions) => void;
-  } = {
-    filePicker: (label, options) => addPluginFilePicker(pluginId, label, options),
-    slider: (label, options) => addPluginSlider(pluginId, label, options),
-    header: (text, options) => addPluginHeader(pluginId, text, options),
-    group: (label, options) => addPluginGroup(pluginId, label, options),
-    gradient: (label, options) => addPluginGradient(pluginId, label, options),
-    curve: (label, options) => addPluginCurve(pluginId, label, options),
-    submenu: (label, options) => addPluginSubmenu(pluginId, label, options),
-    size: (label, options) => addPluginSize(pluginId, label, options),
-    select: (label, options) => addPluginSelect(pluginId, label, options),
-    number: (label, options) => addPluginNumber(pluginId, label, options),
-    toggle: (label, options) => addPluginToggle(pluginId, label, options),
-    color: (label, options) => addPluginColor(pluginId, label, options),
-    text: (label, options) => addPluginText(pluginId, label, options),
-    fontPicker: (label, options) => addPluginFontPicker(pluginId, label, options),
-    pictures: (label, options) => addPluginPictures(pluginId, label, options),
-  },
+  inspector: PluginInspectorApi = pluginInspectorApi(pluginId),
 ): ScriptModules => {
   // Every subscription a plugin makes is added to `subscriptions`, which the caller cancels when the plugin closes.
   const events = Object.fromEntries(
@@ -140,6 +86,7 @@ export const pluginModules = (
       events,
       assets: {
         path: (relative: string) => pluginAssetPath(pluginId, relative),
+        list: (where: string | string[]) => [...new Set([where].flat().flatMap(place => pluginAssetList(pluginId, place)))].sort(),
       },
       saved: {
         ...sdk.app.saved,
@@ -154,6 +101,8 @@ export const pluginModules = (
         list: () => pluginSaveList(pluginId),
         read: (name: string) => pluginSaveRead(pluginId, name) ?? undefined,
         write: (name: string, text: string) => pluginSaveWrite(pluginId, name, text),
+        importFile: (name: string, source: string) => pluginSaveImport(pluginId, name, source),
+        pathOf: (name: string) => pluginSavePathOf(pluginId, name) ?? undefined,
         remove: (name: string) => pluginSaveRemove(pluginId, name),
       },
       gestures: {

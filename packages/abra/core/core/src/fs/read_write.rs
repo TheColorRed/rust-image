@@ -1,11 +1,11 @@
-use crate::fs::readers::avif::read_avif;
-use crate::fs::readers::gif::read_gif;
-use crate::fs::readers::jpeg::read_jpg;
-use crate::fs::readers::png::read_png;
-use crate::fs::readers::svg::read_svg;
-use crate::fs::readers::webp::read_webp;
+use crate::fs::readers::{
+  avif::read_avif, base64::read_base64, gif::read_gif, jpeg::read_jpg, png::read_png, svg::read_svg, webp::read_webp,
+};
 use crate::fs::writer_options::WriterOptions;
-use crate::fs::writers::{avif::write_avif, gif::write_gif, jpeg::write_jpg, png::write_png, webp::write_webp};
+use crate::fs::writers::{
+  avif::write_avif, base64::write_base64, gif::write_gif, jpeg::write_jpg, png::write_png, svg::write_svg,
+  webp::write_webp,
+};
 use primitives::Image;
 use std::path::{Path, PathBuf};
 
@@ -22,8 +22,10 @@ pub enum ImageFormat {
   Webp,
   /// AV1 Image File Format. Lossy or near-lossless compression with transparency.
   Avif,
-  /// Scalable Vector Graphics format. Vector-based image format. Read only.
+  /// Scalable Vector Graphics format. Read as a vector drawing. Written as inline `<svg>` markup that embeds the picture.
   Svg,
+  /// Base64-encoded image format. Read only.
+  Base64,
 }
 
 impl ImageFormat {
@@ -36,6 +38,7 @@ impl ImageFormat {
       "webp" => Some(Self::Webp),
       "avif" => Some(Self::Avif),
       "svg" => Some(Self::Svg),
+      "base64" => Some(Self::Base64),
       _ => None,
     }
   }
@@ -51,9 +54,9 @@ impl ImageFormat {
     true
   }
 
-  /// Whether images can be written in this format. SVG is read only.
+  /// Whether images can be written in this format. Base64 is read only.
   pub fn can_write(&self) -> bool {
-    !matches!(self, ImageFormat::Svg)
+    !matches!(self, ImageFormat::Base64)
   }
 }
 
@@ -79,8 +82,9 @@ impl Writer {
 
   /// Saves the image, choosing the format from the file extension. Missing parent directories are created.
   /// # Returns
-  /// * `Result<(), String>` - Ok if the image was saved successfully, Err with an error message otherwise.
-  pub fn save(self, p_image: &Image) -> Result<(), String> {
+  /// * `Result<Option<String>, String>` - Ok if the image was saved successfully (with the base64 text for a base64 target,
+  ///   `None` for a file), Err with an error message otherwise.
+  pub fn save(self, p_image: &Image) -> Result<Option<String>, String> {
     let format =
       ImageFormat::from_path(&self.path).filter(ImageFormat::can_write).ok_or("This file type is not supported")?;
     if let Some(parent) = self.path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
@@ -88,12 +92,13 @@ impl Writer {
     }
     let path = self.path.to_string_lossy().into_owned();
     match format {
-      ImageFormat::Jpeg => write_jpg(path, p_image, &self.options),
-      ImageFormat::Webp => write_webp(path, p_image, &self.options),
-      ImageFormat::Avif => write_avif(path, p_image, &self.options),
-      ImageFormat::Png => write_png(path, p_image, &self.options),
-      ImageFormat::Gif => write_gif(path, p_image, &self.options),
-      ImageFormat::Svg => unreachable!("SVG is not writable"),
+      ImageFormat::Jpeg => write_jpg(path, p_image, &self.options).map(|_| None),
+      ImageFormat::Webp => write_webp(path, p_image, &self.options).map(|_| None),
+      ImageFormat::Avif => write_avif(path, p_image, &self.options).map(|_| None),
+      ImageFormat::Png => write_png(path, p_image, &self.options).map(|_| None),
+      ImageFormat::Gif => write_gif(path, p_image, &self.options).map(|_| None),
+      ImageFormat::Base64 => write_base64(p_image, ImageFormat::Webp, &self.options).map(Some),
+      ImageFormat::Svg => write_svg(path, p_image, &self.options).map(Some),
     }
   }
 }
@@ -111,6 +116,7 @@ impl Reader {
       ImageFormat::Png => read_png(path),
       ImageFormat::Gif => read_gif(path),
       ImageFormat::Svg => read_svg(path),
+      ImageFormat::Base64 => read_base64(&path),
     }
   }
 }
@@ -138,8 +144,22 @@ mod tests {
   fn formats_come_from_extensions() {
     assert_eq!(ImageFormat::from_path("a/b.JPG"), Some(ImageFormat::Jpeg));
     assert_eq!(ImageFormat::from_path("a/b"), None);
-    assert!(!ImageFormat::Svg.can_write());
+    assert!(ImageFormat::Svg.can_write());
+    assert!(!ImageFormat::Base64.can_write());
     assert!(ImageFormat::Png.can_write());
+  }
+
+  #[test]
+  fn svg_save_writes_the_file_and_returns_the_markup() {
+    use primitives::Color;
+    let path = std::env::temp_dir().join("abra_svg_save.svg");
+    let image = Image::new_from_color(12, 9, Color::from_rgba(200, 40, 40, 255));
+    let markup = writer(&path).save(&image).unwrap().expect("svg returns its markup");
+    assert!(markup.starts_with("<svg"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), markup);
+    let loaded = reader(&path).load().unwrap();
+    std::fs::remove_file(&path).ok();
+    assert_eq!(loaded.dimensions::<u32>(), (12, 9));
   }
 
   #[test]
@@ -158,6 +178,6 @@ mod tests {
   #[test]
   fn unsupported_files_are_errors() {
     assert!(reader("image.bmp").load().is_err());
-    assert!(writer("image.svg").save(&Image::new(1, 1)).is_err());
+    assert!(writer("image.base64").save(&Image::new(1, 1)).is_err());
   }
 }

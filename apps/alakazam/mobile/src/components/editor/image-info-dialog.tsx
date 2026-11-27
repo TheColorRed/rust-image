@@ -1,3 +1,4 @@
+import { sizeOfImage } from '@/src/lib/native/native-handles';
 import { formatBytes } from '@/src/lib/utils/format-bytes';
 import { useTheme } from '@/src/lib/ui/theme';
 import { people$, people as peopleState } from '@/src/state/analysis';
@@ -70,15 +71,8 @@ export function ImageInfoDialog({ photo, visible, onClose }: ImageInfoDialogProp
   const rows = useMemo(() => {
     if (!visible) return [];
     // A photo that was let go of by the session ending throws when asked its size, so each size is read with that in mind.
-    const sizeOf = (image: { width(): number; height(): number } | null) => {
-      try {
-        return image ? { width: image.width(), height: image.height() } : null;
-      } catch {
-        return null;
-      }
-    };
-    const size = sizeOf(original) ?? sizeOf(editBase);
-    const current = sizeOf(editBase);
+    const size = sizeOfImage(original) ?? sizeOfImage(editBase);
+    const current = sizeOfImage(editBase);
     const name = photo.fileName ?? photo.uri.split('/').pop()?.split('?')[0] ?? null;
     const extension = name?.includes('.') ? name.split('.').pop()!.toUpperCase() : null;
     const list: [string, string][] = [];

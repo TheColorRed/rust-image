@@ -4,9 +4,6 @@ import { memo } from 'react';
 import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import { Pressable, Text } from 'react-native';
 
-/** The text size of each heading level, from <h1> down to <h6>. */
-const HEADER_SIZES = { 1: 24, 2: 20, 3: 18, 4: 16, 5: 14, 6: 12 } as const;
-
 /** A heading a plugin put in its inspector. */
 export const InspectorHeader = memo(function InspectorHeader({
   text,

@@ -1,6 +1,7 @@
 import { BottomTabBar, type TabItem } from '@/src/components/bottom-tab-bar';
 import { ErrorBoundary } from '@/src/components/error-boundary';
 import { syncAiModels } from '@/src/lib/ai/ai-model-catalog';
+import { installRequiredModels } from '@/src/lib/ai/required-models';
 import { loadPlugins } from '@/src/lib/plugins/plugin-controls';
 import { ThemeProvider, useTheme } from '@/src/lib/ui/theme';
 import { EditScreen, type EditablePhoto } from '@/src/screens/editor';
@@ -21,9 +22,14 @@ import { Alert, NativeModules, StatusBar, StyleSheet, View } from 'react-native'
 import BootSplash from 'react-native-bootsplash';
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { errorMessage } from '@/src/lib/utils/error-message';
-import { ColorPickerHost } from '@/src/components/color-picker/color-picker-host';
-import { CurvePickerHost } from '@/src/components/curve-picker/curve-picker-host';
-import { GradientPickerHost } from '@/src/components/gradient-picker/gradient-picker-host';
+import { ColorPickerDialog } from '@/src/components/color-picker/color-picker-dialog';
+import { CurvePickerDialog } from '@/src/components/curve-picker/curve-picker-dialog';
+import { GradientPickerDialog } from '@/src/components/gradient-picker/gradient-picker-dialog';
+import { PickerHost } from '@/src/components/picker-host';
+import { colorPicker } from '@/src/state/color-picker';
+import { curvePicker } from '@/src/state/curve-picker';
+import { gradientPicker } from '@/src/state/gradient-picker';
+import { warn } from '@/src/lib/log';
 
 const TABS: TabItem[] = [
   { name: 'home', label: 'Home', icon: HomeIcon },
@@ -44,9 +50,10 @@ export default function App() {
         <ErrorBoundary>
           <AppContent />
         </ErrorBoundary>
-        <CurvePickerHost />
-        <GradientPickerHost />
-        <ColorPickerHost />
+        <PickerHost channel={curvePicker} Dialog={CurvePickerDialog} />
+        {/* Before the color picker, so a color picked for a stop is shown over the gradient editor. */}
+        <PickerHost channel={gradientPicker} Dialog={GradientPickerDialog} />
+        <PickerHost channel={colorPicker} Dialog={ColorPickerDialog} />
       </SafeAreaProvider>
     </ThemeProvider>
   );
@@ -66,6 +73,8 @@ function AppContent() {
     // The plugins' controls are in the editor before any photo opens.
     loadPlugins();
     restoreProjects().finally(() => setRestored(true));
+    // Models every device needs (finding a tool from what a person types) download in the background, without asking.
+    installRequiredModels();
   }, []);
 
   useEffect(() => {
@@ -91,13 +100,13 @@ function AppContent() {
           if (pluginId !== folderName) pluginEditorDevUpdate.next(pluginId);
         }
       } catch (error) {
-        console.warn('Could not install the received plugin files:', errorMessage(error));
+        warn('plugins', 'Could not install the received plugin files:', errorMessage(error));
         Alert.alert('Plugin update failed', errorMessage(error));
       } finally {
         if (folder) {
           await sync
             .clearDevPluginFolder(folder)
-            .catch(error => console.warn('Could not clear the received plugin folder:', error));
+            .catch(error => warn('plugins', 'Could not clear the received plugin folder:', error));
         }
         busy = false;
       }

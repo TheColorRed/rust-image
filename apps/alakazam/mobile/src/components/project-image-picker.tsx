@@ -1,11 +1,13 @@
 import { projectImageUri, type Project } from '@/src/lib/project/project-store';
+import { createImagePickerStyles } from '@/src/components/image-picker-styles';
 import { useTheme } from '@/src/lib/ui/theme';
 import { projects$ } from '@/src/state/projects';
 import { useMemo, useState } from 'react';
 import { keepLocalCopy } from '@react-native-documents/picker';
-import { Alert, FlatList, Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, Image, Modal, Pressable, Text, View } from 'react-native';
 import { useObservable } from 'react-rx';
 import type { PickedImage } from './file-picker';
+import { errorMessage } from '@/src/lib/utils/error-message';
 
 type Props = {
   visible: boolean;
@@ -14,14 +16,16 @@ type Props = {
   excludeId?: string;
   /** Shows a button that closes this and opens the device's file chooser instead. */
   onBrowseDevice?: () => void;
+  /** Shows a button that closes this and opens the grid of a plugin's own images instead. */
+  onBrowseAssets?: () => void;
   onPick: (images: PickedImage[]) => void;
   onClose: () => void;
 };
 
 /** A grid of the saved projects. A picked project gives a copy of its edited image, or of its original if it was never edited. */
-export function ProjectImagePicker({ visible, multiple, excludeId, onBrowseDevice, onPick, onClose }: Props) {
+export function ProjectImagePicker({ visible, multiple, excludeId, onBrowseDevice, onBrowseAssets, onPick, onClose }: Props) {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = useMemo(() => createImagePickerStyles(colors), [colors]);
   const all = useObservable(projects$, []);
   const projects = useMemo(() => all.filter(project => project.id !== excludeId), [all, excludeId]);
   const [chosen, setChosen] = useState<string[]>([]);
@@ -43,7 +47,7 @@ export function ProjectImagePicker({ visible, multiple, excludeId, onBrowseDevic
       if (images.length > 0) onPick(images);
       if (images.length < copies.length) Alert.alert('Could not copy a project', `${copies.length - images.length} of ${copies.length} images could not be copied.`);
     } catch (error) {
-      Alert.alert('Could not copy a project', error instanceof Error ? error.message : String(error));
+      Alert.alert('Could not copy a project', errorMessage(error));
     }
   };
 
@@ -57,6 +61,11 @@ export function ProjectImagePicker({ visible, multiple, excludeId, onBrowseDevic
               <Text style={styles.cancel}>Cancel</Text>
             </Pressable>
           </View>
+          {onBrowseAssets ? (
+            <Pressable accessibilityRole="button" style={styles.browse} onPress={() => { setChosen([]); onClose(); onBrowseAssets(); }}>
+              <Text style={styles.browseText}>Choose from the plugin's images</Text>
+            </Pressable>
+          ) : null}
           {onBrowseDevice ? (
             <Pressable accessibilityRole="button" style={styles.browse} onPress={() => { setChosen([]); onClose(); onBrowseDevice(); }}>
               <Text style={styles.browseText}>Browse files on this device</Text>
@@ -101,26 +110,4 @@ export function ProjectImagePicker({ visible, multiple, excludeId, onBrowseDevic
       </View>
     </Modal>
   );
-}
-
-function createStyles(c: ReturnType<typeof useTheme>['colors']) {
-  return StyleSheet.create({
-    backdrop: { flex: 1, justifyContent: 'center', padding: 24, backgroundColor: 'rgba(0,0,0,.6)' },
-    dialog: { width: '100%', maxWidth: 480, maxHeight: '78%', alignSelf: 'center', gap: 12, padding: 20, borderRadius: 16, backgroundColor: c.surface },
-    header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-    title: { color: c.textPrimary, fontSize: 18, fontWeight: '700' },
-    cancel: { color: c.textSecondary, fontWeight: '600' },
-    browse: { padding: 12, borderRadius: 10, alignItems: 'center', backgroundColor: c.chip },
-    browseText: { color: c.accent, fontWeight: '600' },
-    grid: { flexGrow: 0 },
-    gridRow: { gap: 8, marginBottom: 8 },
-    cell: { flex: 1 / 3, aspectRatio: 1, borderRadius: 8, overflow: 'hidden', borderWidth: 2, borderColor: 'transparent', backgroundColor: c.placeholder },
-    cellChosen: { borderColor: c.accent },
-    thumb: { width: '100%', height: '100%' },
-    badge: { position: 'absolute', top: 4, right: 4, minWidth: 20, paddingHorizontal: 5, borderRadius: 10, overflow: 'hidden', textAlign: 'center', color: '#fff', fontSize: 12, fontWeight: '700', backgroundColor: c.accent },
-    empty: { color: c.textSecondary, textAlign: 'center', padding: 20 },
-    primary: { alignItems: 'center', paddingVertical: 11, borderRadius: 10, backgroundColor: c.accent },
-    primaryText: { color: '#fff', fontWeight: '600' },
-    disabled: { opacity: 0.4 },
-  });
 }

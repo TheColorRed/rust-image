@@ -12,6 +12,15 @@ export type Handle = { uniffiDestroy(): void };
 export const isHandle = (value: unknown): value is Handle =>
   typeof value === 'object' && value !== null && 'uniffiDestroy' in value;
 
+/** The width and height of an image or canvas, or `null` when there is none or it was let go of, which throws when it is asked its size. */
+export function sizeOfImage(image: { width(): number; height(): number } | null | undefined): { width: number; height: number } | null {
+  try {
+    return image ? { width: image.width(), height: image.height() } : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Frees native objects now, for the ones that outlive a function or a component (caches, the open photo): whoever replaces or drops
  * one releases it. Nothing (`null`, `undefined`) is skipped, and so is a plain record (a point, a quad, a color's numbers): it is data
@@ -25,6 +34,16 @@ export function release(...values: unknown[]) {
     if (typeof (value as { unsubscribe?: unknown }).unsubscribe === 'function') (value as { unsubscribe(): void }).unsubscribe();
     else if (isHandle(value)) value.uniffiDestroy();
   }
+}
+
+/**
+ * Puts `next` in `subject` (a subject that owns a native object, such as the photo being edited) and frees what was there. The new value
+ * is published first and the old one freed after, so no subscriber is handed, or left holding, an object that has been freed.
+ */
+export function replaceHandle<T>(subject: { value: T; next(value: T): void }, next: T) {
+  const previous = subject.value;
+  subject.next(next);
+  if (previous !== next) release(previous);
 }
 
 /**

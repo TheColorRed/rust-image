@@ -6,6 +6,7 @@ import { BLEMISH_TOOL_KEY, CROP_TOOL_KEY } from '@/src/lib/project/edit-sections
 import { focusedControlKey, focusedControlKey$, isBlemishToolFocused, isCropToolFocused } from '@/src/state/edits';
 import { cropHandleGrabbed } from '@/src/state/crop';
 import { pluginTakesPinch } from '@/src/state/plugin-touch';
+import { clamp } from '@/src/lib/utils/clamp';
 
 // #region: Preview layout
 
@@ -15,7 +16,6 @@ export const previewBox = new BehaviorSubject<PreviewBox | null>(null);
 export const previewBox$ = previewBox.asObservable();
 /** Pending rAF handle debouncing `onLayout` into `previewBox`. */
 export const previewLayoutFrame = new BehaviorSubject<number | null>(null);
-export const previewLayoutFrame$ = previewLayoutFrame.asObservable();
 /** Window position of the preview's top-left, so pinch anchors don't depend on which child got the touch. */
 export const previewOrigin = new BehaviorSubject({ x: 0, y: 0 });
 /** How far the controls along the preview's bottom edge reach up from it, so a tool can keep clear of them. */
@@ -76,19 +76,40 @@ const panIsHeld = (fingers: number) => {
   const mode = currentPanOverride()?.mode ?? previewMoveMode.value;
   return mode === 'off' || (mode === 'one-finger' && fingers > 1) || (mode === 'two-finger' && fingers < 2);
 };
-/** Whether "Circle to zoom" is drawing. The preview's pan and pinch leave every touch alone meanwhile, so the loop is not taken as a pan. */
-export const previewCircling = new BehaviorSubject(false);
+/**
+ * What has a claim on the fingers on the photo. An overlay that draws on the photo claims them while it is shown, and gives the claim back
+ * when it goes, so one overlay going cannot take away the claim of another that is still there.
+ *
+ * - `circle`: "Circle to zoom" is drawing. The pan and pinch leave every touch alone, so the loop is not taken as a pan.
+ * - `draw-area`: an area is being drawn (see `DrawAreaOverlay`). One finger draws, so it does not pan; two fingers still pinch and pan.
+ * - `plugin`: a plugin's touch overlay takes one finger, like an area does.
+ *
+ * With no claim the photo is the one that moves: one finger pans a photo that is zoomed in, and two fingers pinch.
+ */
+export type PreviewFingerClaim = 'circle' | 'draw-area' | 'plugin';
+export const previewFingerClaims = new BehaviorSubject<readonly PreviewFingerClaim[]>([]);
+/** Takes a claim on the fingers, and returns the function that gives it back (once, however often it is called). */
+export function claimPreviewFingers(claim: PreviewFingerClaim): () => void {
+  previewFingerClaims.next([...previewFingerClaims.value, claim]);
+  let given = false;
+  return () => {
+    if (given) return;
+    given = true;
+    const claims = [...previewFingerClaims.value];
+    const at = claims.indexOf(claim);
+    if (at >= 0) claims.splice(at, 1);
+    previewFingerClaims.next(claims);
+  };
+}
 /** Whether "Circle to zoom" is switched on. The preview that is under the controls draws the overlay for it. */
 export const previewCircleMode = new BehaviorSubject(false);
 export const previewCircleMode$ = previewCircleMode.asObservable();
-/** Whether an area is being drawn on the photo (see `DrawAreaOverlay`). One finger draws, so it does not pan; two fingers still pinch and pan. */
-export const previewDrawing = new BehaviorSubject(false);
 /** Maps a zoom and pan to the ones the preview should use, e.g. to keep a crop frame covered by the photo. `null` leaves them alone. */
 export type PreviewLimit = (scale: number, translate: { x: number; y: number }) => { scale: number; x: number; y: number };
 export const previewLimit = new BehaviorSubject<PreviewLimit | null>(null);
 export const previewTranslateValue = new BehaviorSubject({ x: 0, y: 0 });
 export const previewTranslateValue$ = previewTranslateValue.asObservable();
-export const gestureStart = new BehaviorSubject({
+const gestureStart = new BehaviorSubject({
   active: false,
   touchCount: 1 as 1 | 2,
   distance: 0,
@@ -100,8 +121,7 @@ export const gestureStart = new BehaviorSubject({
   scale: 1,
   translate: { x: 0, y: 0 },
 });
-export const gestureStart$ = gestureStart.asObservable();
-export const previewPanResponder = new BehaviorSubject<ReturnType<typeof PanResponder.create> | null>(null);
+const previewPanResponder = new BehaviorSubject<ReturnType<typeof PanResponder.create> | null>(null);
 export const previewPanResponder$ = previewPanResponder.asObservable();
 
 // #endregion
@@ -121,7 +141,7 @@ export const previewZoomFloor = new BehaviorSubject(MIN_PREVIEW_ZOOM);
 export const MAX_PREVIEW_ZOOM = 100;
 /** How far (screen px) a single finger must move before it's treated as a pan instead of a
  * potential long-press — only relevant while already zoomed in. */
-export const PAN_START_THRESHOLD = 6;
+const PAN_START_THRESHOLD = 6;
 
 type Touches = GestureResponderEvent['nativeEvent']['touches'];
 
@@ -220,7 +240,6 @@ const midpointOfTouches = (touches: Touches) => {
   return { x: (a.pageX + b.pageX) / 2, y: (a.pageY + b.pageY) / 2 };
 };
 
-const clamp = (limit: number, value: number) => Math.min(limit, Math.max(-limit, value));
 
 // Baselines the gesture from the touches present right now (on grant, or when a finger is lifted or
 // added mid-gesture), so the next move computes a delta from here instead of jumping from wherever
@@ -277,14 +296,8 @@ function transformFor(touches: Touches, start: GestureBaseline, box: { width: nu
   return {
     scale,
     rotation,
-    x: clamp(
-      (scale * box.width) / 2,
-      start.translate.x + moved.x + (1 - scaleRatio) * focalOffsetX,
-    ),
-    y: clamp(
-      (scale * box.height) / 2,
-      start.translate.y + moved.y + (1 - scaleRatio) * focalOffsetY,
-    ),
+    x: clamp(start.translate.x + moved.x + (1 - scaleRatio) * focalOffsetX, -(scale * box.width) / 2, (scale * box.width) / 2),
+    y: clamp(start.translate.y + moved.y + (1 - scaleRatio) * focalOffsetY, -(scale * box.height) / 2, (scale * box.height) / 2),
   };
 }
 
@@ -364,13 +377,14 @@ export function startPreviewGestures(): Subscription {
 export function createPreviewPanResponder() {
   return PanResponder.create({
     onStartShouldSetPanResponderCapture: event =>
-      !previewCircling.value && !pluginTakesPinch(event.nativeEvent.touches) && event.nativeEvent.touches.length === 2,
+      !previewFingerClaims.value.includes('circle') && !pluginTakesPinch(event.nativeEvent.touches) && event.nativeEvent.touches.length === 2,
     onMoveShouldSetPanResponderCapture: (event, gestureState) => {
-      if (previewCircling.value) return false;
+      const claims = previewFingerClaims.value;
+      if (claims.includes('circle')) return false;
       // A plugin that claims the pinch owns the second finger; a single finger still pans as before.
       if (pluginTakesPinch(event.nativeEvent.touches)) return false;
       if (event.nativeEvent.touches.length === 2) return true;
-      if (previewDrawing.value) return false;
+      if (claims.includes('draw-area') || claims.includes('plugin')) return false;
       const moved = Math.hypot(gestureState.dx, gestureState.dy) > PAN_START_THRESHOLD;
       // While crop is open, a finger on a corner handle belongs to that handle; any other finger moves the photo under the frame.
       if (isCropToolFocused()) return moved && !cropHandleGrabbed.value;

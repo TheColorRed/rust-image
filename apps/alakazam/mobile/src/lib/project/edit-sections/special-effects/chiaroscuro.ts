@@ -5,6 +5,7 @@ export const chiaroscuroControl = {
   kind: 'slider',
   key: 'action-chiaroscuro',
   label: 'Chiaroscuro',
+  examples: ['chiaroscuro', 'strong light and shadow like a painting', 'dramatic Renaissance lighting', 'deep shadows with a spotlight'],
   sliderLabel: ['Strength', 'Color'],
   min: [0, 0],
   max: [1, 1],

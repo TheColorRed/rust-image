@@ -47,12 +47,30 @@ let mut random = Random::new(42);
 let x = random.range(0.0, 100.0);
 let spot = random.point_in_circle((200.0, 150.0), 40.0);
 let ring = random.point_in_ring((200.0, 150.0), 20.0, 40.0);
-let bright = random.points_in_light(&image, 0.7, 500); // 500 points on the light parts of the image
+let bright = random.points_in_light(&image, 0.7, 500); // 500 points on the light parts of the image, as a Table
+let cloud = random.points_in_circle((200.0, 150.0), 40.0, 500); // 500 points in a circle, in one call
 ```
 
-It also has `float`, `floats(count)`, `index(len)`, `point_in_rect` and `point_on_line`.
+It also has `float`, `floats(count)`, `index(len)`, `point_in_rect` and `point_on_line`. Every `point_in_*` and `point_on_line` has a bulk form with a count, `points_in_circle`, `points_in_ring`, `points_in_rect` and `points_on_line`, which gives the points the one-at-a-time call would have given in the same order, as a `Table` with the fields `x` and `y`.
 
 `value_noise(x, y, seed)` is smooth noise from `-1.0` to `1.0` that changes slowly across `x` and `y`.
+
+## Tables
+
+A `Table` is a list of rows of numbers, each number in a field with a name (`x`, `y`, `size`, `opacity`). It is how thousands of things are handed from one call to the next as one value: the places along a stroke, the particles of a swarm, the colors of a gradient. The reader of a table asks for the fields it knows by name, so a table can have more fields than a reader uses, in any order, and a field it does not find is the reader's to default.
+
+```rust
+use abra::abra_core::Table;
+
+let places = Table::new(&["x", "y"], vec![10.0, 20.0, 30.0, 40.0]);   // two rows, stored one after the other
+let same = Table::from_columns(&["x", "y"], &[&[10.0, 30.0], &[20.0, 40.0]]); // or a column for each field
+places.get(1, "y");      // Some(40.0)
+places.column("x");      // Some(vec![10.0, 30.0])
+```
+
+A table never changes once it is made, and a clone shares its numbers, so passing one around costs the same however long it is. Across a language binding it is a handle, so the numbers stay in the library until a caller asks for a column to show it. `Random::points_in_*`, `Gradient::colors_at`, `Ensemble::evaluate` and `Sprites::add_sprites` all take or make tables. A table with no fields, a field that is empty or repeated, numbers that are not whole rows, or columns of different lengths panics.
+
+`Gradient::colors_at(&times)` gives the color at many times in one call, as a table with the fields `red`, `green`, `blue` and `alpha` and a row for each time.
 
 `CurveRange` is a value that follows a curve over a life, random between two curves. Make it from a number, a `(min, max)` pair, a `Curve` or a pair of curves. `at(age, pick)` reads the value at an age from `0.0` to `1.0`, where `pick` chooses a place between the curves, and `area(age, pick)` adds a velocity up from birth.
 

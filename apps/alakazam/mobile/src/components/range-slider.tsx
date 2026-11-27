@@ -2,6 +2,7 @@ import RotateCcw from 'lucide-react-native/icons/rotate-ccw';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme, type ThemeColors } from '@/src/lib/ui/theme';
+import { clamp } from '@/src/lib/utils/clamp';
 
 /** The same room kept beside the track as the plain slider, so a drag stops short of the edge where the back swipe begins. */
 const TRACK_EDGE_MARGIN = 20;
@@ -39,7 +40,7 @@ export interface RangeSliderProps {
 
 const snap = (value: number, min: number, max: number, step: number) => {
   const stepped = min + Math.round((value - min) / step) * step;
-  return Math.min(max, Math.max(min, Number(stepped.toFixed(6))));
+  return clamp(Number(stepped.toFixed(6)), min, max);
 };
 
 /**

@@ -8,7 +8,7 @@ mod impulse;
 mod motion;
 mod schedule;
 
-pub use ensemble::{Ensemble, EnsembleOptions, PoseNoise, SpeedResponse, Frame, HISTORY_POINT_VALUES, HistoryRun, LIFETIME_STEPS, MEMBER_VALUES, POSE_VALUES, PoseRun};
+pub use ensemble::{Ensemble, EnsembleOptions, Frame, HISTORY_FIELDS, HistoryRun, LIFETIME_STEPS, MEMBER_FIELDS, POSE_FIELDS, PoseNoise, PoseRun, SpeedResponse};
 pub use impulse::Impulse;
-pub use motion::{MOVER_VALUES, Motion, Mover, MoverPicks};
+pub use motion::{MOVER_FIELDS, MOVER_VALUES, Motion, Mover, MoverPicks};
 pub use schedule::Schedule;

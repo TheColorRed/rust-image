@@ -97,6 +97,8 @@ pub enum TensorData {
   F32(Vec<f32>),
   /// Whole numbers from 0 to 255, such as the pixels of a model that works on bytes.
   U8(Vec<u8>),
+  /// Large whole numbers, such as the token ids of a text model.
+  I64(Vec<i64>),
 }
 
 /// A tensor of either type, with its shape.
@@ -274,6 +276,7 @@ impl OnnxSession {
       let value: SessionInputValue = match &tensor.data {
         TensorData::F32(data) => TensorRef::from_array_view((tensor.shape.as_slice(), data.as_slice())).map_err(failed)?.into(),
         TensorData::U8(data) => TensorRef::from_array_view((tensor.shape.as_slice(), data.as_slice())).map_err(failed)?.into(),
+        TensorData::I64(data) => TensorRef::from_array_view((tensor.shape.as_slice(), data.as_slice())).map_err(failed)?.into(),
       };
       inputs.push((Cow::Borrowed(*name), value));
     }
@@ -288,8 +291,10 @@ impl OnnxSession {
         AnyTensor { shape: shape.iter().map(|&dimension| dimension as usize).collect(), data: TensorData::F32(data.to_vec()) }
       } else if let Ok((shape, data)) = output.try_extract_tensor::<u8>() {
         AnyTensor { shape: shape.iter().map(|&dimension| dimension as usize).collect(), data: TensorData::U8(data.to_vec()) }
+      } else if let Ok((shape, data)) = output.try_extract_tensor::<i64>() {
+        AnyTensor { shape: shape.iter().map(|&dimension| dimension as usize).collect(), data: TensorData::I64(data.to_vec()) }
       } else {
-        return Err(AiError::inference_failed(format!("The output `{name}` is not a float or byte tensor")));
+        return Err(AiError::inference_failed(format!("The output `{name}` is not a float, byte or whole-number tensor")));
       };
       tensors.push((name.to_string(), tensor));
     }

@@ -1,5 +1,6 @@
 import type { AdjustmentValue } from '@/src/lib/project/edit-sections';
 import type { ProjectRecipe } from '@/src/lib/project/project-store';
+import { clamp } from '@/src/lib/utils/clamp';
 
 /** What an entry changed: for showing the history, and to tell whether a repeat edit should replace it. */
 export type TimelineChange =
@@ -11,6 +12,12 @@ export type TimelineChange =
    * `spots` are round parts of the photo, in its pixels, that cover it, for telling which people are gone (see `replacedSpots`).
    */
   | { type: 'object-removal'; area: number[][][]; spots: Spot[] }
+  /**
+   * A plugin tool changed the photo's pixels (made something new where the person circled with an AI service, say). `key` is the tool's
+   * control key. `area` is what was circled, when the tool works on part of the photo, and `spots` the parts it replaced, as for
+   * `object-removal` (none for a tool that changes how the whole photo looks). Its picture comes from the tool, so it is kept as a checkpoint.
+   */
+  | { type: 'plugin-retouch'; key: string; area?: number[][][]; spots: Spot[] }
   /** A tapped eye fixed of red-eye, at this spot of the photo, in pixels. */
   | { type: 'red-eye'; x: number; y: number }
   /** Red-eye fixed on every face the models found. */
@@ -45,7 +52,7 @@ export interface Timeline {
 
 export const emptyTimeline: Timeline = { entries: [], cursor: 0 };
 
-export const emptyRecipe = (): ProjectRecipe => ({ adjustments: {}, appliedActions: [] });
+const emptyRecipe = (): ProjectRecipe => ({ adjustments: {}, appliedActions: [] });
 
 /** The edit state after the first `cursor` steps, which is what the controls show and the picture is rendered from. */
 export function recipeAt(entries: readonly TimelineEntry[], cursor: number): ProjectRecipe {
@@ -54,7 +61,7 @@ export function recipeAt(entries: readonly TimelineEntry[], cursor: number): Pro
 }
 
 /** The steps that change pixels, which become the base that the edits after them are rendered on. */
-export type PixelChange = Extract<TimelineChange, { type: 'blemish' | 'red-eye' | 'red-eye-auto' | 'crop' | 'object-removal' }>;
+export type PixelChange = Extract<TimelineChange, { type: 'blemish' | 'red-eye' | 'red-eye-auto' | 'crop' | 'object-removal' | 'plugin-retouch' }>;
 
 /** Whether a step changes pixels, as a blemish fix, a red-eye fix, or a crop does, and not just the edit state. */
 export const changesPixels = (change: TimelineChange): change is PixelChange =>
@@ -62,7 +69,8 @@ export const changesPixels = (change: TimelineChange): change is PixelChange =>
   change.type === 'red-eye' ||
   change.type === 'red-eye-auto' ||
   change.type === 'crop' ||
-  change.type === 'object-removal';
+  change.type === 'object-removal' ||
+  change.type === 'plugin-retouch';
 
 /** A round part of the photo, in its pixels. A brush stroke is a row of these. */
 export type Spot = { x: number; y: number; radius: number };
@@ -78,6 +86,7 @@ export function replacedSpots(entries: readonly TimelineEntry[], cursor: number)
       case 'blemish':
         return [{ x: change.x, y: change.y, radius: change.radius }];
       case 'object-removal':
+      case 'plugin-retouch':
         return change.spots;
       default:
         return [];
@@ -113,7 +122,7 @@ export function pushEntry(
 
 /** The same timeline with the cursor moved, kept between the first step and the last. */
 export function moveCursor(timeline: Timeline, cursor: number): Timeline {
-  return { entries: timeline.entries, cursor: Math.max(0, Math.min(cursor, timeline.entries.length)) };
+  return { entries: timeline.entries, cursor: clamp(cursor, 0, timeline.entries.length) };
 }
 
 export const canUndo = (timeline: Timeline) => timeline.cursor > 0;

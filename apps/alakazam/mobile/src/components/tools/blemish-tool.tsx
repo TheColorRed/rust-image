@@ -13,9 +13,9 @@ import { computePreviewImagePoint, unrotatePreviewPoint, type PreviewPoint } fro
 import { applyPluginTool } from '@/src/lib/plugins/plugin-controls';
 import { blemishApplyRequested$ } from '@/src/state/commands';
 import { isBlemishToolFocused, isBlemishToolFocused$, wasBlemishToolFocused } from '@/src/state/edits';
-import { historyReady } from '@/src/state/project-session';
 import { flushFullReplay } from '@/src/lib/editor/editor-replay';
-import { currentImage } from '@/src/state/session';
+import { currentImage, sessionPhase } from '@/src/state/session';
+import { clamp } from '@/src/lib/utils/clamp';
 import {
   previewBox,
   previewBox$,
@@ -30,8 +30,8 @@ import {
 /** Screen radii (dp) of the blemish tool's reticle: the inner circle is what gets healed, the
  * outer one is roughly how far around it the tool samples for matching texture. Fixed on screen —
  * pinch-zooming the image underneath is how the user controls how much of the photo they cover. */
-export const BLEMISH_INNER_RADIUS = 26;
-export const BLEMISH_OUTER_RADIUS = 42;
+const BLEMISH_INNER_RADIUS = 26;
+const BLEMISH_OUTER_RADIUS = 42;
 /** How thick the reticle's rings are, in dp. */
 const RETICLE_LINE = 2;
 
@@ -104,7 +104,7 @@ export function BlemishToolController() {
         const image = currentImage.value;
         const box = previewBox.value;
         // Until the history is built the image is a project's saved picture, and healing it would be lost.
-        if (!image || !box || !historyReady.value) return;
+        if (!image || !box || sessionPhase.value.kind !== 'ready') return;
         const target = computeBlemishTarget(image, box, previewScaleValue.value, previewTranslateValue.value);
         if (!target) return;
         applyPluginTool(BLEMISH_TOOL_KEY, target);
@@ -144,7 +144,7 @@ export function BlemishToolController() {
         const maxX = ((scale - 1) * box.width) / 2;
         const maxY = ((scale - 1) * box.height) / 2;
         const { x, y } = previewTranslateValue.value;
-        springPreview({ x: Math.min(maxX, Math.max(-maxX, x)), y: Math.min(maxY, Math.max(-maxY, y)) });
+        springPreview({ x: clamp(x, -maxX, maxX), y: clamp(y, -maxY, maxY) });
       }),
     ];
     return () => subscriptions.forEach(subscription => subscription.unsubscribe());
@@ -162,7 +162,7 @@ export function BlemishToolController() {
  * - `box`: the preview's on-screen size.
  * - `scale`, `translate`: the pinch-zoom's current values (see the edit screen's PanResponder).
  */
-export function computeBlemishTarget(
+function computeBlemishTarget(
   image: AbraImageLike,
   box: PreviewBox,
   scale: number,
@@ -172,7 +172,7 @@ export function computeBlemishTarget(
   const imgHeight = image.height();
   if (imgWidth === 0 || imgHeight === 0) return null;
 
-  const point = computePreviewImagePoint(imgWidth, imgHeight, box, scale, translate, {
+  const point = computePreviewImagePoint({ width: imgWidth, height: imgHeight }, { box, scale, translate }, {
     x: box.width / 2,
     y: box.height / 2,
   });
@@ -192,7 +192,7 @@ export function computeBlemishTarget(
  * - `scale`: the pinch-zoom's current scale (unchanged by this — only pans, doesn't zoom).
  * - `translate`: the pan now, since the tapped spot is where the photo is now and not where it started.
  */
-export function computeCenteringTranslate(point: PreviewPoint, box: PreviewBox, scale: number, translate: PreviewPoint): PreviewPoint {
+function computeCenteringTranslate(point: PreviewPoint, box: PreviewBox, scale: number, translate: PreviewPoint): PreviewPoint {
   // Match the gesture's overscroll range so a double tap can center a blemish
   // all the way at an image edge.
   const maxTranslateX = (scale * box.width) / 2;
@@ -200,8 +200,8 @@ export function computeCenteringTranslate(point: PreviewPoint, box: PreviewBox, 
   const rawX = translate.x - (point.x - box.width / 2);
   const rawY = translate.y - (point.y - box.height / 2);
   return {
-    x: Math.min(maxTranslateX, Math.max(-maxTranslateX, rawX)),
-    y: Math.min(maxTranslateY, Math.max(-maxTranslateY, rawY)),
+    x: clamp(rawX, -maxTranslateX, maxTranslateX),
+    y: clamp(rawY, -maxTranslateY, maxTranslateY),
   };
 }
 

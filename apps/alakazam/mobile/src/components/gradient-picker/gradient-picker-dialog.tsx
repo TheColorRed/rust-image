@@ -32,7 +32,7 @@ const gradientOf = (colors: number[], alphas: number[]): GradientValue => ({
 /**
  * The gradient editor, which opens from a gradient control the way the color picker opens from a color. The bar over its checkerboard, the strips of
  * stops above and below it, and the touches on them are a native surface (`GradientEditor`: abra draws the picture and Vessel renders it); this is the
- * rest: the settings of the selected stop (its color, strength and location), Remove, OK and Cancel. It is shown by `GradientPickerHost` when something
+ * rest: the settings of the selected stop (its color, strength and location), Remove, OK and Cancel. It is shown by `PickerHost` when something
  * asks with `pickGradient`, and answers with the gradient on OK or nothing on Cancel.
  */
 export function GradientPickerDialog({ request, onDone }: { request: GradientPickerRequest; onDone: (result: GradientValue | null) => void }) {
@@ -52,7 +52,7 @@ export function GradientPickerDialog({ request, onDone }: { request: GradientPic
       ),
     );
   }, []);
-  const [value, setValue] = useState<GradientValue>(() => JSON.parse(JSON.stringify(sortedValue(options.value))));
+  const [value, setValue] = useState<GradientValue>(() => sortedValue(options.value));
   const [selected, setSelected] = useState<Selected | null>({ kind: 'color', index: 0 });
 
   /** Takes what the surface holds, which changes while a finger is on it, and tells a caller that shows the gradient at once. */

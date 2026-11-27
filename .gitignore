@@ -4,6 +4,7 @@
 .agents
 .claude
 .tmp*
+graphify-out
 
 # Build and dependency directories to ignore
 /target

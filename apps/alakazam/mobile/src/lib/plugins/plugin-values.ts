@@ -1,3 +1,5 @@
+import { clamp } from '@/src/lib/utils/clamp';
+import { warn } from '@/src/lib/log';
 /**
  * Numbers that cross between the editor and a plugin are held to being real numbers: not NaN, not infinite. A bad number is easy to make (a
  * missing field, a value read back from a save, a division by zero) and hard to find, because it goes on to the library as a radius or a size
@@ -13,7 +15,7 @@ export const realOr = (value: unknown, fallback: number): number => (isReal(valu
 
 /** The value held between `low` and `high`, or `fallback` (held in the same way) when it is not a real number. */
 export const realBetween = (value: unknown, low: number, high: number, fallback: number): number =>
-  Math.min(high, Math.max(low, realOr(value, fallback)));
+  clamp(realOr(value, fallback), low, high);
 
 /** The plugins that have already been told about a number that was not real, so a plugin that gives one every time its inspector is made is told once. */
 const told = new Set<string>();
@@ -26,7 +28,7 @@ export const warnNotReal = (pluginId: string, what: string, used: unknown) => {
   const key = `${pluginId}:${what}`;
   if (told.has(key)) return;
   told.add(key);
-  console.warn(`The plugin ${pluginId} gave ${what} a number that is not real (NaN or infinite), so the editor used ${String(used)} instead.`);
+  warn('plugins', `The plugin ${pluginId} gave ${what} a number that is not real (NaN or infinite), so the editor used ${String(used)} instead.`);
 };
 
 /** Whether a value holds a number that is not real anywhere inside it, at any depth. */

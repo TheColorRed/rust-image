@@ -3,7 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
-const { loadTs } = require('./load-ts.cjs');
+const { loadTs, quietLog } = require('./load-ts.cjs');
+const nativeHandles = loadTs('lib/native/native-handles.ts', { react: { useEffect() {}, useRef() {}, useState() {} } }, { __DEV__: false });
 const { BehaviorSubject } = require('rxjs');
 const babel = require(
   require.resolve('@babel/core', {
@@ -17,13 +18,6 @@ const babel = require(
  */
 function fixture({ box = { width: 320, height: 200 }, deferred = false, preloaded = true } = {}) {
   const subject = value => new BehaviorSubject(value);
-  const filename = path.join(__dirname, '..', 'src', 'lib', 'editor', 'editor-replay.ts');
-  const { code } = babel.transformSync(fs.readFileSync(filename, 'utf8'), {
-    filename,
-    babelrc: false,
-    configFile: false,
-    presets: ['module:@react-native/babel-preset'],
-  });
 
   const sizes = [];
   const made = [];
@@ -54,16 +48,17 @@ function fixture({ box = { width: 320, height: 200 }, deferred = false, preloade
     adjustments: subject({}),
     appliedActions: subject([]),
     focusedControlKey: subject(null),
+    historyVersion: subject(0),
   };
   for (const key of Object.keys(edits)) edits[`${key}$`] = edits[key];
   const previewBoxes = subject(box);
   const previewSourceImage = subject(null);
   const session = {
-    busy: subject(false),
+    setBusy() {},
     currentImage: subject(null),
     editBaseImage: subject(image('base')),
     originalImage: subject(image('original')),
-    ready$: subject(true),
+    sessionPhase$: subject({ kind: 'ready' }),
     replayHidden: subject(false),
   };
   const frames = new Map();
@@ -73,15 +68,21 @@ function fixture({ box = { width: 320, height: 200 }, deferred = false, preloade
   // screen has two pixels to a point.
   const pixelsBox = subject({ width: box.width / 2, height: box.height / 2 });
   const pictures = loadTs('lib/editor/editor-pictures.ts', {
+    '@/src/lib/tools/crop': { cropPicture() {} },
+    '@/src/lib/native/native-handles': nativeHandles,
+    '@/src/state/history': { timeline: subject({ entries: [], cursor: 0 }) },
+    '@abra/core/mask': { Mask: {}, TransformAlgorithm: {} },
     '@abra/core/canvas': { ResizeTarget: { Fit: { new: size => size } } },
     '@abra/core/transform': {
-      resize: size => ({
-        apply(copy) {
-          sizes.push([size.width, size.height]);
-          copy.name = `${copy.name.replace(/ copy$/, '')} shrunk to ${size.width}x${size.height}`;
-          copy.w = size.width;
-          copy.h = size.height;
-        },
+      transform: () => ({
+        withSize: size => ({
+          apply(copy) {
+            sizes.push([size.width, size.height]);
+            copy.name = `${copy.name.replace(/ copy$/, '')} shrunk to ${size.width}x${size.height}`;
+            copy.w = size.width;
+            copy.h = size.height;
+          },
+        }),
       }),
     },
     '@/src/state/gestures': { previewBox: pixelsBox },
@@ -90,6 +91,7 @@ function fixture({ box = { width: 320, height: 200 }, deferred = false, preloade
     'react-native': { Dimensions: { get: () => ({ width: 360, height: 800 }) }, PixelRatio: { get: () => 2 } },
   });
   const modules = {
+    '@/src/lib/native/native-handles': nativeHandles,
     '@/src/lib/utils/batch': { batch: run => run() },
     '@/src/lib/project/edit-sections': {
       EDIT_SECTIONS: [{ key: 'section', controls: [{ key: 'size', kind: 'slider', defaultValue: 0, deferred }] }],
@@ -115,8 +117,8 @@ function fixture({ box = { width: 320, height: 200 }, deferred = false, preloade
     },
     '@/src/lib/editor/editor-pictures': pictures,
     '@/src/lib/editor/editor-thumbnails': { buildControlThumbnails() {} },
+    '@/src/state/control-traits': { isPersonControlKey: () => false },
     '@/src/lib/beauty/skin-adjustments': {
-      isPersonAdjustment: () => false,
       adjustmentKey: key => key,
       personAdjustmentTargets: () => [],
     },
@@ -124,7 +126,7 @@ function fixture({ box = { width: 320, height: 200 }, deferred = false, preloade
     '@/src/lib/beauty/layers': { withLayers: photo => photo },
     '@/src/state/edits': edits,
     '@/src/state/analysis': { analysisVersion$: subject(0) },
-    '@/src/state/gestures': { previewBox$: previewBoxes },
+    '@/src/state/gestures': { previewBox: previewBoxes, previewBox$: previewBoxes },
     '@/src/state/person-selection': { personSelection: subject({}) },
     '@/src/state/preview': { controlThumbnails: subject({}) },
     '@/src/state/session': session,
@@ -133,7 +135,6 @@ function fixture({ box = { width: 320, height: 200 }, deferred = false, preloade
     rxjs: require('rxjs'),
     'rxjs/operators': require('rxjs/operators'),
   };
-  const loaded = { exports: {} };
   const context = {
     __DEV__: false,
     console,
@@ -149,17 +150,36 @@ function fixture({ box = { width: 320, height: 200 }, deferred = false, preloade
     clearTimeout: key => timers.delete(key),
   };
   const globals = Object.keys(context);
-  vm.runInThisContext(`(function (module, exports, require, ${globals.join(', ')}) {${code}
+  // The replay is four modules (its steps, its render cache, the section's pictures, and the replay itself), each loaded as it is
+  // with the same stand-ins and the same frames and timers, and each one there for the modules loaded after it.
+  const loadEditorModule = name => {
+    const filename = path.join(__dirname, '..', 'src', 'lib', 'editor', `${name}.ts`);
+    const { code } = babel.transformSync(fs.readFileSync(filename, 'utf8'), {
+      filename,
+      babelrc: false,
+      configFile: false,
+      presets: ['module:@react-native/babel-preset'],
+    });
+    const loaded = { exports: {} };
+    vm.runInThisContext(`(function (module, exports, require, ${globals.join(', ')}) {${code}
 })`)(
-    loaded,
-    loaded.exports,
-    specifier => {
-      // Babel's own helpers are real; every other import must be one of the stand-ins.
-      if (specifier.startsWith('@babel/runtime/helpers/')) return require(specifier);
-      assert.ok(specifier in modules, `unexpected import: ${specifier}`);
-      return modules[specifier];
-    },
-    ...globals.map(name => context[name]),
+      loaded,
+      loaded.exports,
+      specifier => {
+        // Babel's own helpers are real; every other import must be one of the stand-ins.
+        if (specifier.startsWith('@babel/runtime/helpers/')) return require(specifier);
+        if (specifier === '@/src/lib/log' && !(specifier in modules)) return quietLog;
+        assert.ok(specifier in modules, `unexpected import: ${specifier}`);
+        return modules[specifier];
+      },
+      ...globals.map(name => context[name]),
+    );
+    modules[`@/src/lib/editor/${name}`] = loaded.exports;
+    return loaded.exports;
+  };
+  const replay = Object.assign(
+    {},
+    ...['editor-steps', 'editor-render-cache', 'editor-section-thumbnails', 'editor-replay'].map(loadEditorModule),
   );
 
   const flush = () => {
@@ -173,7 +193,7 @@ function fixture({ box = { width: 320, height: 200 }, deferred = false, preloade
     }
   };
   return {
-    replay: loaded.exports,
+    replay,
     session,
     edits,
     previewSourceImage,
@@ -264,6 +284,31 @@ test('flushing makes the full-size edit when it is out of date, and does nothing
   subscription.unsubscribe();
 });
 
+test('the full-size picture is current for the edit it was made from, a copy of it, or an equal one, and out of date for any other', () => {
+  const f = fixture();
+  const subscription = replayOnce(f);
+  f.replay.flushFullReplay();
+  const made = f.session.currentImage.value;
+
+  // A project that was saved and reopened holds a copy of the edit, not the objects the editor has.
+  f.replay.markCurrentImageRecipe({ adjustments: { ...f.edits.adjustments.value }, appliedActions: [...f.edits.appliedActions.value] });
+  f.replay.flushFullReplay();
+  assert.equal(f.session.currentImage.value, made, 'a copy of the same edit is the same edit');
+
+  // A slider moved away and back gives an equal edit in a new object.
+  f.edits.adjustments.next({ exposure: 1 });
+  f.edits.adjustments.next({});
+  f.flush();
+  f.replay.flushFullReplay();
+  assert.equal(f.session.currentImage.value, made, 'an equal edit in a new object is not made again');
+
+  f.edits.appliedActions.next([{ type: 'flip' }]);
+  f.flush();
+  f.replay.flushFullReplay();
+  assert.notEqual(f.session.currentImage.value, made, 'a different edit is');
+  subscription.unsubscribe();
+});
+
 test('an edit replaces the picture on screen and frees the one before it, and the full-size one it replaces', () => {
   const f = fixture();
   const subscription = replayOnce(f);
@@ -318,6 +363,8 @@ test('ending the session frees every screen-size picture and forgets the out of 
   const shown = f.previewSourceImage.value;
   const original = f.pictures.comparisonImage();
   f.replay.releaseShownImages();
+  // The session lets go of the photo the edit is made on when it ends, so there is nothing to make it from.
+  f.session.editBaseImage.next(null);
   f.replay.flushFullReplay();
   assert.equal(f.session.currentImage.value, null, 'the full-size edit is never made');
   assert.equal(shown.destroyed, 1);

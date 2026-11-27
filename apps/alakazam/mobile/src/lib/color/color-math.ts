@@ -1,3 +1,4 @@
+import { clamp } from '@/src/lib/utils/clamp';
 /**
  * The small sums a color picker does while a finger is dragging: red, green and blue (each 0 to 255) from and to hue, colorfulness and
  * brightness, and hex text. They are plain numbers, not images, so they run on the JavaScript thread at every move of a drag without a
@@ -13,7 +14,6 @@ export type Rgb = [number, number, number];
  */
 export type Hsb = { hue: number; saturation: number; brightness: number };
 
-export const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
 
 /** The red, green and blue of a hue, colorfulness and brightness. */
 export const hsbToRgb = ({ hue, saturation, brightness }: Hsb): Rgb => {

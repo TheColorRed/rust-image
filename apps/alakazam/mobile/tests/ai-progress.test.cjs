@@ -36,3 +36,17 @@ test('a job that is finished clears after a moment, and one that gets a new task
   await wait(700);
   assert.deepEqual(aiProgress.value, {}, 'and the job clears when that one ends');
 });
+
+test('a task starts unknown, reports, and finishes at 1; one that fails takes itself off and leaves the others', () => {
+  const { aiProgress, startAiTask, reportAiTask, finishAiTask, dropAiTask } = load();
+  startAiTask('skin');
+  startAiTask('faces');
+  assert.deepEqual(aiProgress.value, { skin: null, faces: null });
+  reportAiTask('faces', 0.5);
+  finishAiTask('skin');
+  assert.deepEqual(aiProgress.value, { skin: 1, faces: 0.5 });
+  dropAiTask('faces');
+  assert.deepEqual(aiProgress.value, { skin: 1 });
+  dropAiTask('never-started');
+  assert.deepEqual(aiProgress.value, { skin: 1 }, 'dropping a task that is not there changes nothing');
+});

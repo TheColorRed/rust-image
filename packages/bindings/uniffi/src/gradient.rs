@@ -8,7 +8,7 @@ use std::sync::Arc;
 use abra::abra_core;
 use abra::adjustments::prelude::color;
 
-use crate::{Color, Harmony, Image};
+use crate::{Color, Harmony, Image, Table};
 use abra_core::ColorInterpolation;
 
 /// A color at a position along a gradient.
@@ -90,6 +90,12 @@ impl Gradient {
   /// The color at `time`, from 0 to 1, mixing the two stops around it as the interpolation says.
   pub fn color_at(&self, time: f32) -> Arc<Color> {
     Arc::new(Color(self.0.color_at(time)))
+  }
+
+  /// The colors at many times in one call, as a `Table` with the fields `red`, `green`, `blue` and `alpha` (0 to 255) and a row for each time: the
+  /// color `color_at` gives at each.
+  pub fn colors_at(&self, times: Vec<f32>) -> Arc<Table> {
+    Table::from_core(self.0.colors_at(&times))
   }
 
   /// The gradient the other way round.

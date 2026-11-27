@@ -20,7 +20,7 @@ const mixed = <T extends { at: number }>(stops: T[], at: number, read: (stop: T)
 export const colorAt = (value: GradientValue, at: number) => mixed(value.colors, at, stop => stop.color).map(Math.round) as Rgb;
 
 /** How strong the gradient is at `at`, from 0 to 255. */
-export const alphaAt = (value: GradientValue, at: number) => Math.round(mixed(value.alphas, at, stop => [stop.alpha])[0]);
+const alphaAt = (value: GradientValue, at: number) => Math.round(mixed(value.alphas, at, stop => [stop.alpha])[0]);
 
 /** The gradient as one list of stops with a color and a strength each, at every place either list has a stop, which is what draws it. */
 export const stopsOf = (value: GradientValue) =>

@@ -5,7 +5,7 @@ import { deleteFont, downloadedFonts, downloadFontFile, fontPreview } from '@ala
  * The key for the Google Fonts Developer API (https://developers.google.com/fonts/docs/developer_api), made in the Google Cloud console.
  * It ships inside the app, so restrict it there to the Fonts API and to this app's Android package.
  */
-export const GOOGLE_FONTS_API_KEY: string = 'AIzaSyBsUFqPJDpMvgS2tDrVqwwKNnSrvYG67BE';
+const GOOGLE_FONTS_API_KEY: string = 'AIzaSyBsUFqPJDpMvgS2tDrVqwwKNnSrvYG67BE';
 
 const GOOGLE_FONTS_URL = 'https://www.googleapis.com/webfonts/v1/webfonts';
 

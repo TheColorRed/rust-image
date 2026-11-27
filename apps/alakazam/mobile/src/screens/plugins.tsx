@@ -4,7 +4,6 @@ import { AiProgressBar } from '@/src/components/editor/ai-progress-bar';
 import { MagicalSlogan } from '@/src/components/magical-slogan';
 import {
   deleteModel,
-  deletePluginListing,
   deletePlugins,
   downloadModel,
   downloadPlugin,
@@ -25,6 +24,7 @@ import { errorCodes, isErrorWithCode, keepLocalCopy, pick, types } from '@react-
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import Download from 'lucide-react-native/icons/download';
+import FileDown from 'lucide-react-native/icons/file-down';
 import Info from 'lucide-react-native/icons/info';
 import RefreshCw from 'lucide-react-native/icons/refresh-cw';
 import Trash2 from 'lucide-react-native/icons/trash';
@@ -190,8 +190,37 @@ export function PluginsScreen() {
     }
   };
 
-  /** A model that is turned off is hidden unless it is on this device, so it can still be deleted to free the space. */
-  const shown = models.filter(model => model.enabled || model.downloaded);
+  /**
+   * A model that is turned off is hidden unless it is on this device, so it can still be deleted to free the space. A model the app needs on
+   * every device is installed by the app itself (`required-models`), so it is never offered or deletable here.
+   */
+  const shown = models.filter(model => !model.required && (model.enabled || model.downloaded));
+  /** The plugins the catalog makes required (models and add-ons), which the app downloads itself, shown under Required with their state. */
+  const required = [
+    ...models.filter(model => model.required).map(model => ({
+      id: `required:${model.id}`,
+      title: model.title,
+      description: model.description,
+      downloaded: model.downloaded,
+      sizeBytes: model.sizeBytes,
+      downloadSizeBytes: model.downloadSizeBytes,
+      page:
+        model.source.type === 'plugin'
+          ? { id: model.source.pluginId, manifestUrl: model.source.manifestUrl, version: model.source.version, author: model.source.author }
+          : undefined,
+    })),
+    ...addons.filter(plugin => plugin.required).map(plugin => ({
+      id: `required:plugin:${plugin.id}`,
+      title: plugin.name,
+      description: plugin.description,
+      downloaded: plugin.downloaded,
+      sizeBytes: plugin.downloadSizeBytes,
+      downloadSizeBytes: plugin.downloadSizeBytes,
+      page: { id: plugin.id, manifestUrl: plugin.manifestUrl, version: plugin.version, author: plugin.author },
+    })),
+  ];
+  /** The add-ons a person chooses to install: everything the catalog lists that is not required. */
+  const optionalAddons = addons.filter(plugin => !plugin.required && (plugin.enabled || plugin.downloaded));
 
   /** The shown models by the first subject the catalog gives them, in the order the subjects first appear. A model with none is under Other. */
   const groups = new Map<string, AiModelListing[]>();
@@ -326,10 +355,7 @@ export function PluginsScreen() {
         style: 'destructive',
         onPress: () => {
           try {
-            deletePluginListing(
-              plugin,
-              plan.map(item => item.id),
-            );
+            deletePlugins(plan.map(item => item.id));
           } catch (e) {
             setError(errorMessage(e));
           }
@@ -459,6 +485,8 @@ export function PluginsScreen() {
     flat?: boolean;
     /** The plugin the row is for, which gives it a button for the plugin's page. */
     page?: { id: string; manifestUrl?: string; version?: string; author?: string };
+    /** Downloaded by the app itself, so it has no download or delete button. */
+    required?: boolean;
     onDownload: () => void;
     onDelete: () => void;
   }) => (
@@ -486,7 +514,7 @@ export function PluginsScreen() {
           <Info size={20} color={colors.accent} strokeWidth={1.8} />
         </Pressable>
       )}
-      {item.id in downloadTasks && !item.downloaded ? (
+      {item.required ? null : item.id in downloadTasks && !item.downloaded ? (
         <View style={[styles.button, styles.progressButton]}>
           <View pointerEvents="none" style={styles.progressFill}>
             <AiProgressBar
@@ -573,36 +601,10 @@ export function PluginsScreen() {
           </View>
         ) : (
           <>
-            <Card
-              title="Local plugin package"
-              subtitle="Install a plugin package from your device. Its files are checked against plugin.yml before installation."
-            >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Install local plugin package"
-                disabled={downloading !== null}
-                onPress={installLocal}
-                style={[styles.row, { paddingLeft: 16, borderTopWidth: 0 }, downloading !== null && { opacity: 0.5 }]}
-              >
-                <View style={styles.rowText}>
-                  <Text style={styles.rowTitle}>
-                    {downloading === 'local-plugin' ? 'Installing plugin' : 'Install from file'}
-                  </Text>
-                  <Text style={styles.rowSize}>Open a local plugin file to install</Text>
-                </View>
-                {downloading === 'local-plugin' ? (
-                  <ActivityIndicator color={colors.accent} />
-                ) : (
-                  <Download size={20} color={colors.accent} />
-                )}
-              </Pressable>
-            </Card>
-            {addons.some(plugin => plugin.enabled || plugin.downloaded) && (
+            {optionalAddons.length > 0 && (
               <Card title="Add-ons">
                 <CardHeader title="Add-ons" />
-                {addons
-                  .filter(plugin => plugin.enabled || plugin.downloaded)
-                  .map(plugin =>
+                {optionalAddons.map(plugin =>
                     renderRow({
                       id: `plugin:${plugin.id}`,
                       page: { id: plugin.id, manifestUrl: plugin.manifestUrl, version: plugin.version, author: plugin.author },
@@ -694,6 +696,26 @@ export function PluginsScreen() {
               title="Other installed plugins"
               subtitle="Installed here but not listed above, including plugins removed from the catalog."
             >
+              <CardHeader
+                title="Other installed plugins"
+                subtitle="Installed here but not listed above, including plugins removed from the catalog or installed from a file. A file's contents are checked against its plugin.yml before it installs."
+                action={
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Install a plugin from a file"
+                    disabled={downloading !== null}
+                    hitSlop={8}
+                    onPress={installLocal}
+                    style={[styles.refresh, downloading !== null && { opacity: 0.4 }]}
+                  >
+                    {downloading === 'local-plugin' ? (
+                      <ActivityIndicator color={colors.accent} />
+                    ) : (
+                      <FileDown size={22} color={colors.accent} strokeWidth={1.8} />
+                    )}
+                  </Pressable>
+                }
+              />
               {installedPluginRows.length === 0 ? (
                 <Text style={[styles.rowSize, { padding: 16 }]}>No other plugins are installed on this device.</Text>
               ) : (
@@ -715,6 +737,23 @@ export function PluginsScreen() {
               )}
             </Card>
             {error && <Text style={styles.error}>{error}</Text>}
+            {required.length > 0 && (
+              <Card title="Required" subtitle="The app downloads these itself, because every device needs them.">
+                <CardHeader title="Required" subtitle="The app downloads these itself, because every device needs them." />
+                {required.map(item =>
+                  renderRow({
+                    ...item,
+                    statusText: item.downloaded
+                      ? `Downloaded · ${formatBytes(item.sizeBytes)}`
+                      : `Downloads automatically · ${formatBytes(item.downloadSizeBytes)}`,
+                    flat: true,
+                    required: true,
+                    onDownload: () => {},
+                    onDelete: () => {},
+                  }),
+                )}
+              </Card>
+            )}
             {developerMode && (
               <Card title="Developer" subtitle="Sync plugin changes from your computer over the local network.">
                 <View style={{ flexDirection: 'row', alignItems: 'center', padding: 16, gap: 12 }}>

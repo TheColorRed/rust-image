@@ -3,7 +3,6 @@ import { Color } from '@abra/core/color';
 import { gaussianBlur } from '@abra/core/filters';
 import {
   Area,
-  type Rect,
   pointFLerp,
   rectCenter,
   rectNew,
@@ -11,7 +10,7 @@ import {
   rectScaled,
   rectTranslated,
 } from '@abra/core/geometry';
-import { type Image as AbraPixels, type ImageLike } from '@abra/core/image';
+import { type ImageLike } from '@abra/core/image';
 import { Mask, type MaskLike } from '@abra/core/mask';
 import { type AbraImageLike } from '@alakazam/mobile';
 import { FACE_MODELS, findFacesAsync, inside } from '@/src/lib/ai/faces';

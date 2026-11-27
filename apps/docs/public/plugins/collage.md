@@ -8,7 +8,7 @@ outline: deep
 
 `Collage` creates a canvas from multiple source images. It supports regular grids, overlapping layered grids, and random placement.
 
-Collage is a library crate, `abra_collage`. It is not a runtime plugin (see [Plugins](./index)): it is Rust code that an app links in.
+Collage is an Abra plugin, the library crate `abra_collage`, for CLI-type tools that call it from plain Rust. It is not an Alakazam plugin (see [Plugins](./index)) and it is not exported through uniffi, so the apps do not call it.
 
 ```rust
 use abra::prelude::*;

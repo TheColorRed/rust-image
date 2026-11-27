@@ -5,6 +5,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { InspectorNumberField } from './inspector-number-field';
 import { InspectorRow } from './inspector-row';
+import { clamp } from '@/src/lib/utils/clamp';
 
 /** How far the row's own name is moved down so it lines up with the fields: past the small name above each one (14 high) and a little
  * more, since the row centres its name in a taller line than the field is. */
@@ -50,7 +51,7 @@ export const InspectorSize = memo(function InspectorSize({
   const set = (next: [number, number]) => {
     // A number that is not real is not taken, so the plugin is never given a NaN.
     if (!next.every(isReal)) return;
-    const limited = next.map(each => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, each))) as [number, number];
+    const limited = next.map(each => clamp(each, min ?? -Infinity, max ?? Infinity)) as [number, number];
     setCurrent(limited);
     const item = pluginEditorItems.value.find(each => each.key === itemKey);
     if (item?.kind === 'size') item.onChange?.(limited);

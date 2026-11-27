@@ -1,7 +1,9 @@
 import type { AbraImage } from '@alakazam/mobile';
 import type { PreviewBox } from '@/src/state/gestures';
+import type { PreviewView } from '@/src/lib/editor/preview-coordinates';
 import { transform } from '@abra/core/transform';
 import { release } from '@/src/lib/native/native-handles';
+import { clamp } from '@/src/lib/utils/clamp';
 
 /** The part of the photo to keep, as fractions of its size: 0 is the left or top edge, 1 the right or bottom edge. */
 export interface CropRect {
@@ -20,15 +22,15 @@ export const isFullCrop = (rect: CropRect) => rect.left <= 0 && rect.top <= 0 &&
 
 /** The pixels a crop keeps from a `width` by `height` photo, never outside it and never empty. */
 export function cropPixels(rect: CropRect, width: number, height: number) {
-  const left = Math.min(Math.max(Math.round(rect.left * width), 0), width - 1);
-  const top = Math.min(Math.max(Math.round(rect.top * height), 0), height - 1);
-  const right = Math.min(Math.max(Math.round(rect.right * width), left + 1), width);
-  const bottom = Math.min(Math.max(Math.round(rect.bottom * height), top + 1), height);
+  const left = clamp(Math.round(rect.left * width), 0, width - 1);
+  const top = clamp(Math.round(rect.top * height), 0, height - 1);
+  const right = clamp(Math.round(rect.right * width), left + 1, width);
+  const bottom = clamp(Math.round(rect.bottom * height), top + 1, height);
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
 /** A new picture of `image` cut to `rect`. The caller owns it. */
-export function cropImage(image: AbraImage, rect: CropRect): AbraImage {
+function cropImage(image: AbraImage, rect: CropRect): AbraImage {
   const { x, y, width, height } = cropPixels(rect, image.width(), image.height());
   return image.cropped(x, y, width, height) as AbraImage;
 }
@@ -60,7 +62,6 @@ export const CROP_ASPECTS: { key: CropAspect; label: string }[] = [
 
 export type CropCorner = 'top-left' | 'top-right' | 'bottom-right' | 'bottom-left';
 
-const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
 /** The width over height a crop holds to, or `null` when it may take any shape. `original` is the photo's own shape. */
 export function aspectRatio(aspect: CropAspect, photo: Photo): number | null {
@@ -279,22 +280,16 @@ export interface ScreenRect {
 type Pan = { x: number; y: number };
 
 /**
- * Where the turned photo's bounding box sits on the preview at this zoom, pan, and turn. The photo is contained in `box` at its own size
- * and centered, then scaled, turned about its middle, and moved. The box itself stays upright, so the crop frame does too.
+ * Where the turned photo's bounding box sits on the preview in `view`. The photo is contained in the view's box at its own size and
+ * centered, then scaled, turned about its middle, and moved. The box itself stays upright, so the crop frame does too.
  */
-export function photoBoundsOnScreen(
-  photo: Photo,
-  box: PreviewBox,
-  scale: number,
-  translate: Pan,
-  turn = 0,
-): ScreenRect {
+export function photoBoundsOnScreen(photo: Photo, { box, scale, translate, rotation = 0 }: PreviewView): ScreenRect {
   const fit = Math.min(box.width / photo.width, box.height / photo.height);
-  const canvas = turnedPhoto(photo, turn);
+  const canvas = turnedPhoto(photo, rotation);
   const halfWidth = (canvas.width * fit * scale) / 2;
   const halfHeight = (canvas.height * fit * scale) / 2;
-  const cos = Math.cos(turn);
-  const sin = Math.sin(turn);
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
   const centerX = box.width / 2 + cos * translate.x - sin * translate.y;
   const centerY = box.height / 2 + sin * translate.x + cos * translate.y;
   return {
@@ -306,30 +301,23 @@ export function photoBoundsOnScreen(
 }
 
 /**
- * The lowest zoom at which the whole turned photo fits above the gestures row (`cover` tall at the bottom of `box`), so every edge of
- * the photo is in reach of a handle. It is 1 when the photo already fits there.
+ * The lowest zoom at which the whole photo, turned by `rotation`, fits above the gestures row (`cover` tall at the bottom of `box`), so
+ * every edge of the photo is in reach of a handle. It is 1 when the photo already fits there.
  */
-export function cropZoomFloor(photo: Photo, box: PreviewBox, cover: number, turn: number): number {
+export function cropZoomFloor(photo: Photo, box: PreviewBox, cover: number, rotation: number): number {
   const fit = Math.min(box.width / photo.width, box.height / photo.height);
-  const canvas = turnedPhoto(photo, turn);
+  const canvas = turnedPhoto(photo, rotation);
   return Math.min(1, box.width / (canvas.width * fit), (box.height - cover) / (canvas.height * fit));
 }
 
-/** The pan that centres the turned photo in the area above the gestures row, so it can be shown whole at the zoom floor. */
-export function panToCentreAboveBar(cover: number, turn: number): Pan {
-  return { x: -(cover / 2) * Math.sin(turn), y: -(cover / 2) * Math.cos(turn) };
+/** The pan that centres the photo, turned by `rotation`, in the area above the gestures row, so it can be shown whole at the zoom floor. */
+export function panToCentreAboveBar(cover: number, rotation: number): Pan {
+  return { x: -(cover / 2) * Math.sin(rotation), y: -(cover / 2) * Math.cos(rotation) };
 }
 
-/** Where a crop sits on the preview at this zoom, pan, and turn. */
-export function cropToScreen(
-  rect: CropRect,
-  photo: Photo,
-  box: PreviewBox,
-  scale: number,
-  translate: Pan,
-  turn = 0,
-): ScreenRect {
-  const bounds = photoBoundsOnScreen(photo, box, scale, translate, turn);
+/** Where a crop sits on the preview in `view`. */
+export function cropToScreen(rect: CropRect, photo: Photo, view: PreviewView): ScreenRect {
+  const bounds = photoBoundsOnScreen(photo, view);
   const width = bounds.right - bounds.left;
   const height = bounds.bottom - bounds.top;
   return {
@@ -340,16 +328,9 @@ export function cropToScreen(
   };
 }
 
-/** The part of the turned photo that a frame on the preview covers at this zoom, pan, and turn, clamped to the photo. */
-export function screenToCrop(
-  frame: ScreenRect,
-  photo: Photo,
-  box: PreviewBox,
-  scale: number,
-  translate: Pan,
-  turn = 0,
-): CropRect {
-  const bounds = photoBoundsOnScreen(photo, box, scale, translate, turn);
+/** The part of the turned photo that a frame on the preview covers in `view`, clamped to the photo. */
+export function screenToCrop(frame: ScreenRect, photo: Photo, view: PreviewView): CropRect {
+  const bounds = photoBoundsOnScreen(photo, view);
   const width = bounds.right - bounds.left;
   const height = bounds.bottom - bounds.top;
   const fraction = (value: number, origin: number, size: number) => clamp((value - origin) / size, 0, 1);
@@ -368,23 +349,20 @@ export function screenToCrop(
  */
 export function zoomToFrame(
   frame: ScreenRect,
-  box: PreviewBox,
-  scale: number,
-  translate: Pan,
-  rotation: number,
+  view: PreviewView,
   fill: number,
   maxScale: number,
-  area: ScreenRect = { left: 0, top: 0, right: box.width, bottom: box.height },
+  area: ScreenRect = { left: 0, top: 0, right: view.box.width, bottom: view.box.height },
 ): { scale: number; x: number; y: number } | null {
   const width = frame.right - frame.left;
   const height = frame.bottom - frame.top;
   if (width <= 0 || height <= 0) return null;
   const next = Math.min(
     maxScale,
-    scale * Math.min(((area.right - area.left) * fill) / width, ((area.bottom - area.top) * fill) / height),
+    view.scale * Math.min(((area.right - area.left) * fill) / width, ((area.bottom - area.top) * fill) / height),
   );
-  if (next <= scale) return null;
-  return centreFrameAt(frame, box, scale, translate, rotation, area, next);
+  if (next <= view.scale) return null;
+  return centreFrameAt(frame, view, area, next);
 }
 
 /**
@@ -393,10 +371,7 @@ export function zoomToFrame(
  */
 export function zoomOutToFrame(
   frame: ScreenRect,
-  box: PreviewBox,
-  scale: number,
-  translate: Pan,
-  rotation: number,
+  view: PreviewView,
   minScale: number,
   area: ScreenRect,
 ): { scale: number; x: number; y: number } | null {
@@ -407,28 +382,25 @@ export function zoomOutToFrame(
     frame.left >= area.left && frame.right <= area.right && frame.top >= area.top && frame.bottom <= area.bottom;
   if (inside) return null;
   const fit = Math.min(1, (area.right - area.left) / width, (area.bottom - area.top) / height);
-  return centreFrameAt(frame, box, scale, translate, rotation, area, Math.max(minScale, scale * fit));
+  return centreFrameAt(frame, view, area, Math.max(minScale, view.scale * fit));
 }
 
 /**
- * The pan that keeps the point at `fraction` of the turned photo on the same spot of the preview when the zoom changes from `scale` to
- * `next`, so the view zooms around that point.
+ * The pan that keeps the point at `fraction` of the turned photo on the same spot of the preview when the zoom changes from the view's
+ * to `next`, so the view zooms around that point.
  */
 export function panToKeepPoint(
   fraction: { x: number; y: number },
   photo: Photo,
-  box: PreviewBox,
-  scale: number,
-  translate: Pan,
-  turn: number,
+  { box, scale, translate, rotation = 0 }: PreviewView,
   next: number,
 ): Pan {
-  const canvas = turnedPhoto(photo, turn);
+  const canvas = turnedPhoto(photo, rotation);
   const fit = Math.min(box.width / photo.width, box.height / photo.height);
   const offsetX = (fraction.x - 0.5) * canvas.width * fit * (scale - next);
   const offsetY = (fraction.y - 0.5) * canvas.height * fit * (scale - next);
-  const cos = Math.cos(turn);
-  const sin = Math.sin(turn);
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
   return { x: translate.x + cos * offsetX + sin * offsetY, y: translate.y - sin * offsetX + cos * offsetY };
 }
 
@@ -436,13 +408,7 @@ export function panToKeepPoint(
  * Slides the photo, without zooming, so a frame a corner drag has pushed past `area` moves back inside it at its own size. Returns the
  * new pan, or `null` when the frame is already inside `area` or is too big to fit in it at this zoom.
  */
-export function slideFrameInto(
-  frame: ScreenRect,
-  scale: number,
-  translate: Pan,
-  rotation: number,
-  area: ScreenRect,
-): Pan | null {
+export function slideFrameInto(frame: ScreenRect, { translate, rotation = 0 }: PreviewView, area: ScreenRect): Pan | null {
   const width = frame.right - frame.left;
   const height = frame.bottom - frame.top;
   if (width > area.right - area.left || height > area.bottom - area.top) return null;
@@ -457,10 +423,7 @@ export function slideFrameInto(
 /** The pan and zoom that put `frame` in the middle of `area` at `next` zoom, with the photo under it staying where it is. */
 function centreFrameAt(
   frame: ScreenRect,
-  box: PreviewBox,
-  scale: number,
-  translate: Pan,
-  rotation: number,
+  { box, scale, translate, rotation = 0 }: PreviewView,
   area: ScreenRect,
   next: number,
 ): { scale: number; x: number; y: number } {
@@ -486,9 +449,7 @@ function centreFrameAt(
 export function coverCropFrame(
   frame: ScreenRect,
   photo: Photo,
-  box: PreviewBox,
-  scale: number,
-  translate: Pan,
+  { box, scale, translate }: PreviewView,
 ): { scale: number; x: number; y: number } {
   const fit = Math.min(box.width / photo.width, box.height / photo.height);
   const needed = Math.max(

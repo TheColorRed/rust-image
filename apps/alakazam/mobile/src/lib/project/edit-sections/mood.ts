@@ -13,6 +13,7 @@ export const colorization: EditSection = {
       kind: 'action',
       key: 'action-mood-vibrant',
       label: 'Vibrant',
+      examples: ['vibrant filter', 'bright punchy colors', 'lively look', 'make it pop'],
       group: 'mood',
       deferred: true,
       tool: photo =>
@@ -25,6 +26,7 @@ export const colorization: EditSection = {
       kind: 'action',
       key: 'action-mood-warm',
       label: 'Warm',
+      examples: ['warmer', 'make it feel warm', 'warm filter', 'more orange and cozy'],
       group: 'mood',
       deferred: true,
       tool: photo =>
@@ -36,6 +38,7 @@ export const colorization: EditSection = {
       kind: 'action',
       key: 'action-mood-golden-hour',
       label: 'Golden Hour',
+      examples: ['golden hour', 'sunset light', 'make it look like the evening sun', 'golden glow'],
       group: 'mood',
       deferred: true,
       tool: photo =>
@@ -48,6 +51,7 @@ export const colorization: EditSection = {
       kind: 'action',
       key: 'action-mood-vintage',
       label: 'Vintage',
+      examples: ['vintage', 'make it look old', 'retro filter', 'like an old photograph from the seventies'],
       group: 'mood',
       deferred: true,
       tool: photo =>
@@ -61,6 +65,7 @@ export const colorization: EditSection = {
       kind: 'action',
       key: 'action-mood-noir',
       label: 'Noir',
+      examples: ['film noir', 'dramatic black and white', 'dark detective movie look', 'noir'],
       group: 'mood',
       deferred: true,
       tool: photo =>
@@ -73,6 +78,7 @@ export const colorization: EditSection = {
       kind: 'action',
       key: 'action-mood-moody',
       label: 'Moody',
+      examples: ['moody', 'dark and dramatic', 'gloomy feeling', 'cinematic moody look'],
       group: 'mood',
       deferred: true,
       tool: photo =>
@@ -86,6 +92,7 @@ export const colorization: EditSection = {
       kind: 'action',
       key: 'action-mood-sunny',
       label: 'Sunny',
+      examples: ['sunny', 'make it look like a sunny day', 'bright summer feeling', 'cheerful light'],
       group: 'mood',
       deferred: true,
       tool: photo =>
@@ -99,6 +106,7 @@ export const colorization: EditSection = {
       kind: 'action',
       key: 'action-mood-cold',
       label: 'Cold',
+      examples: ['colder', 'cool tones', 'make it feel cold', 'blue and icy'],
       group: 'mood',
       deferred: true,
       tool: photo =>
@@ -110,6 +118,7 @@ export const colorization: EditSection = {
       kind: 'action',
       key: 'action-mood-fade',
       label: 'Fade',
+      examples: ['faded', 'washed out look', 'soft matte filter', 'lower the blacks'],
       group: 'mood',
       deferred: true,
       tool: photo =>
@@ -122,6 +131,7 @@ export const colorization: EditSection = {
       kind: 'action',
       key: 'action-mood-sepia',
       label: 'Sepia',
+      examples: ['sepia', 'old brown photo', 'antique look', 'brown tint'],
       group: 'mood',
       deferred: true,
       tool: photo =>
@@ -133,6 +143,7 @@ export const colorization: EditSection = {
       kind: 'action',
       key: 'action-mood-dreamy',
       label: 'Dreamy',
+      examples: ['dreamy', 'soft and glowing', 'ethereal look', 'like a dream'],
       group: 'mood',
       deferred: true,
       tool: photo =>
@@ -146,6 +157,7 @@ export const colorization: EditSection = {
       kind: 'action',
       key: 'action-mood-cloudy',
       label: 'Cloudy',
+      examples: ['cloudy', 'overcast day', 'gray soft light', 'muted overcast mood'],
       group: 'mood',
       deferred: true,
       tool: photo =>
@@ -159,6 +171,7 @@ export const colorization: EditSection = {
       kind: 'action',
       key: 'action-mood-midnight',
       label: 'Midnight',
+      examples: ['midnight', 'make it look like night', 'dark blue night look', 'late night mood'],
       group: 'mood',
       deferred: true,
       tool: photo =>
@@ -173,6 +186,7 @@ export const colorization: EditSection = {
       kind: 'action',
       key: 'action-mood-ocean',
       label: 'Ocean',
+      examples: ['ocean', 'sea blue tones', 'beachy blue look', 'aqua colors'],
       group: 'mood',
       deferred: true,
       tool: photo =>
@@ -184,6 +198,7 @@ export const colorization: EditSection = {
       kind: 'action',
       key: 'action-mood-forest',
       label: 'Forest',
+      examples: ['forest', 'green woodland tones', 'nature filter', 'earthy greens'],
       group: 'mood',
       deferred: true,
       tool: photo =>
@@ -195,6 +210,7 @@ export const colorization: EditSection = {
       kind: 'action',
       key: 'action-mood-frost',
       label: 'Frost',
+      examples: ['frost', 'icy winter look', 'frozen pale blue', 'snowy cold mood'],
       group: 'mood',
       deferred: true,
       tool: photo =>
@@ -206,6 +222,7 @@ export const colorization: EditSection = {
       kind: 'action',
       key: 'action-mood-neon',
       label: 'Neon',
+      examples: ['neon', 'bright neon colors', 'cyberpunk night', 'glowing pink and blue'],
       group: 'mood',
       deferred: true,
       tool: photo =>

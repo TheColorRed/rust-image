@@ -11,6 +11,8 @@ export type PluginFilePickerSource = 'file-system' | 'projects' | 'both';
 export type PluginFilePickerOptions = {
   /** Where the user can pick from. Defaults to `'file-system'`. */
   source?: PluginFilePickerSource;
+  /** Where the plugin's own images are, as one place or several (as in `app.assets.list`): each a folder (with the folders in it) or a file, named and laid out however the plugin likes. The user can choose from them, with a button beside the others. */
+  assets?: string | string[];
   multiple?: boolean;
   /** Show a thumbnail of each picked image below the control. Defaults to false. */
   thumbs?: boolean;
@@ -190,6 +192,7 @@ export type PluginInspectorItem =
   | (PluginInspectorBase & {
       kind: 'file-picker';
       source: PluginFilePickerSource;
+      assets?: string | string[];
       multiple: boolean;
       thumbs: boolean;
       onPick: (files: PickedImage[]) => void;
@@ -263,7 +266,10 @@ export type PluginInspectorItem =
 
 let nextId = 0;
 export const pluginInspectorItems$ = new BehaviorSubject<PluginInspectorItem[]>([]);
-const activeLayouts = new Map<string, PluginInspectorItem[]>();
+
+/** Puts a control at the end of the inspector the plugin is building. */
+const addPluginItem = (item: PluginInspectorItem) =>
+  pluginInspectorItems$.next([...pluginInspectorItems$.value, item]);
 
 export type PluginHeaderOptions = {
   /** Which heading it is. Defaults to 1. */
@@ -272,18 +278,8 @@ export type PluginHeaderOptions = {
   back?: () => void;
 };
 
-export function createPluginHeaderItem(pluginId: string, text: string, options: PluginHeaderOptions = {}): PluginInspectorItem {
+function createPluginHeaderItem(pluginId: string, text: string, options: PluginHeaderOptions = {}): PluginInspectorItem {
   return { id: nextId++, key: text, surface: 'inspector', pluginId, kind: 'header', label: text, level: options.level ?? 1, back: options.back };
-}
-
-export function addPluginHeader(pluginId: string, text: string, options?: PluginHeaderOptions): void {
-  const item = createPluginHeaderItem(pluginId, text, options);
-  const layout = activeLayouts.get(pluginId);
-  if (layout) {
-    layout.push(item);
-  } else {
-    pluginInspectorItems$.next([...pluginInspectorItems$.value, item]);
-  }
 }
 
 export type PluginGroupOptions = {
@@ -295,18 +291,8 @@ export type PluginGroupOptions = {
   onToggle?: (enabled: boolean) => void;
 };
 
-export function createPluginGroupItem(pluginId: string, label: string, options: PluginGroupOptions = {}): PluginInspectorItem {
+function createPluginGroupItem(pluginId: string, label: string, options: PluginGroupOptions = {}): PluginInspectorItem {
   return { id: nextId++, key: label, surface: 'inspector', pluginId, kind: 'group', label, open: options.open ?? false, enabled: options.enabled, onToggle: options.onToggle };
-}
-
-export function addPluginGroup(pluginId: string, label: string, options?: PluginGroupOptions): void {
-  const item = createPluginGroupItem(pluginId, label, options);
-  const layout = activeLayouts.get(pluginId);
-  if (layout) {
-    layout.push(item);
-  } else {
-    pluginInspectorItems$.next([...pluginInspectorItems$.value, item]);
-  }
 }
 
 export type PluginSubmenuOptions = {
@@ -314,18 +300,8 @@ export type PluginSubmenuOptions = {
   onOpen?: () => void;
 };
 
-export function createPluginSubmenuItem(pluginId: string, label: string, options: PluginSubmenuOptions = {}): PluginInspectorItem {
+function createPluginSubmenuItem(pluginId: string, label: string, options: PluginSubmenuOptions = {}): PluginInspectorItem {
   return { id: nextId++, key: label, surface: 'inspector', pluginId, kind: 'submenu', label, onOpen: options.onOpen };
-}
-
-export function addPluginSubmenu(pluginId: string, label: string, options?: PluginSubmenuOptions): void {
-  const item = createPluginSubmenuItem(pluginId, label, options);
-  const layout = activeLayouts.get(pluginId);
-  if (layout) {
-    layout.push(item);
-  } else {
-    pluginInspectorItems$.next([...pluginInspectorItems$.value, item]);
-  }
 }
 
 /** The number when it is real, and when it is not, `fallback`, with the plugin told once that it gave a bad one. */
@@ -347,7 +323,7 @@ const realOrUndefined = (value: number | undefined) => (isReal(value) ? value : 
 /** A step that is more than nothing, or 1. */
 const positiveStep = (step: number | undefined) => (isReal(step) && step > 0 ? step : 1);
 
-export function createPluginSizeItem(pluginId: string, label: string, options: PluginSizeOptions = {}): PluginInspectorItem {
+function createPluginSizeItem(pluginId: string, label: string, options: PluginSizeOptions = {}): PluginInspectorItem {
   return {
     id: nextId++,
     key: label,
@@ -364,17 +340,7 @@ export function createPluginSizeItem(pluginId: string, label: string, options: P
   };
 }
 
-export function addPluginSize(pluginId: string, label: string, options?: PluginSizeOptions): void {
-  const item = createPluginSizeItem(pluginId, label, options);
-  const layout = activeLayouts.get(pluginId);
-  if (layout) {
-    layout.push(item);
-  } else {
-    pluginInspectorItems$.next([...pluginInspectorItems$.value, item]);
-  }
-}
-
-export function createPluginSelectItem(pluginId: string, label: string, options: PluginSelectOptions): PluginInspectorItem {
+function createPluginSelectItem(pluginId: string, label: string, options: PluginSelectOptions): PluginInspectorItem {
   return {
     id: nextId++,
     key: label,
@@ -389,73 +355,23 @@ export function createPluginSelectItem(pluginId: string, label: string, options:
   };
 }
 
-export function addPluginSelect(pluginId: string, label: string, options : PluginSelectOptions): void {
-  const item = createPluginSelectItem(pluginId, label, options);
-  const layout = activeLayouts.get(pluginId);
-  if (layout) {
-    layout.push(item);
-  } else {
-    pluginInspectorItems$.next([...pluginInspectorItems$.value, item]);
-  }
-}
-
-export function createPluginTextItem(pluginId: string, label: string, options: PluginTextOptions = {}): PluginInspectorItem {
+function createPluginTextItem(pluginId: string, label: string, options: PluginTextOptions = {}): PluginInspectorItem {
   return { id: nextId++, key: label, surface: 'inspector', pluginId, kind: 'text', label, value: options.value ?? '', placeholder: options.placeholder, onChange: options.onChange };
 }
 
-export function addPluginText(pluginId: string, label: string, options?: PluginTextOptions): void {
-  const item = createPluginTextItem(pluginId, label, options);
-  const layout = activeLayouts.get(pluginId);
-  if (layout) {
-    layout.push(item);
-  } else {
-    pluginInspectorItems$.next([...pluginInspectorItems$.value, item]);
-  }
-}
-
-export function createPluginFontPickerItem(pluginId: string, label: string, options: PluginFontPickerOptions = {}): PluginInspectorItem {
+function createPluginFontPickerItem(pluginId: string, label: string, options: PluginFontPickerOptions = {}): PluginInspectorItem {
   return { id: nextId++, key: label, surface: 'inspector', pluginId, kind: 'font-picker', label, value: options.value, onPick: options.onPick };
 }
 
-export function addPluginFontPicker(pluginId: string, label: string, options?: PluginFontPickerOptions): void {
-  const item = createPluginFontPickerItem(pluginId, label, options);
-  const layout = activeLayouts.get(pluginId);
-  if (layout) {
-    layout.push(item);
-  } else {
-    pluginInspectorItems$.next([...pluginInspectorItems$.value, item]);
-  }
-}
-
-export function createPluginPicturesItem(pluginId: string, label: string, options: PluginPicturesOptions): PluginInspectorItem {
+function createPluginPicturesItem(pluginId: string, label: string, options: PluginPicturesOptions): PluginInspectorItem {
   return { id: nextId++, key: label, surface: 'inspector', pluginId, kind: 'pictures', label, files: options.files, rows: options.rows ?? 2, onPick: options.onPick };
 }
 
-export function addPluginPictures(pluginId: string, label: string, options: PluginPicturesOptions): void {
-  const item = createPluginPicturesItem(pluginId, label, options);
-  const layout = activeLayouts.get(pluginId);
-  if (layout) {
-    layout.push(item);
-  } else {
-    pluginInspectorItems$.next([...pluginInspectorItems$.value, item]);
-  }
-}
-
-export function createPluginToggleItem(pluginId: string, label: string, options: PluginToggleOptions = {}): PluginInspectorItem {
+function createPluginToggleItem(pluginId: string, label: string, options: PluginToggleOptions = {}): PluginInspectorItem {
   return { id: nextId++, key: label, surface: 'inspector', pluginId, kind: 'toggle', label, value: options.value ?? false, onChange: options.onChange };
 }
 
-export function addPluginToggle(pluginId: string, label: string, options?: PluginToggleOptions): void {
-  const item = createPluginToggleItem(pluginId, label, options);
-  const layout = activeLayouts.get(pluginId);
-  if (layout) {
-    layout.push(item);
-  } else {
-    pluginInspectorItems$.next([...pluginInspectorItems$.value, item]);
-  }
-}
-
-export function createPluginColorItem(pluginId: string, label: string, options: PluginColorOptions = {}): PluginInspectorItem {
+function createPluginColorItem(pluginId: string, label: string, options: PluginColorOptions = {}): PluginInspectorItem {
   const alpha = options.alpha ?? false;
   const given = options.value ?? (alpha ? [255, 255, 255, 255] : [255, 255, 255]);
   // Each channel is a whole number from 0 to 255; one that is not real is white (or solid, for the strength).
@@ -476,16 +392,6 @@ export function createPluginColorItem(pluginId: string, label: string, options: 
   };
 }
 
-export function addPluginColor(pluginId: string, label: string, options?: PluginColorOptions): void {
-  const item = createPluginColorItem(pluginId, label, options);
-  const layout = activeLayouts.get(pluginId);
-  if (layout) {
-    layout.push(item);
-  } else {
-    pluginInspectorItems$.next([...pluginInspectorItems$.value, item]);
-  }
-}
-
 /** A gradient with every stop real and in range, each list sorted and not empty, whatever the plugin gave. */
 const realGradient = (pluginId: string, label: string, value: GradientValue | undefined): GradientValue => {
   const place = (at: unknown) => realBetween(realValue(pluginId, label, at, 0), 0, 1, 0);
@@ -500,7 +406,7 @@ const realGradient = (pluginId: string, label: string, value: GradientValue | un
   };
 };
 
-export function createPluginGradientItem(pluginId: string, label: string, options: PluginGradientOptions = {}): PluginInspectorItem {
+function createPluginGradientItem(pluginId: string, label: string, options: PluginGradientOptions = {}): PluginInspectorItem {
   return {
     id: nextId++,
     key: label,
@@ -516,17 +422,7 @@ export function createPluginGradientItem(pluginId: string, label: string, option
   };
 }
 
-export function addPluginGradient(pluginId: string, label: string, options?: PluginGradientOptions): void {
-  const item = createPluginGradientItem(pluginId, label, options);
-  const layout = activeLayouts.get(pluginId);
-  if (layout) {
-    layout.push(item);
-  } else {
-    pluginInspectorItems$.next([...pluginInspectorItems$.value, item]);
-  }
-}
-
-export function createPluginCurveItem(pluginId: string, label: string, options: PluginCurveOptions = {}): PluginInspectorItem {
+function createPluginCurveItem(pluginId: string, label: string, options: PluginCurveOptions = {}): PluginInspectorItem {
   const low = realOr(options.min ?? 0, 0);
   const given = realOr(options.max ?? 1, low + 1);
   const high = given > low ? given : low + 1;
@@ -551,17 +447,7 @@ export function createPluginCurveItem(pluginId: string, label: string, options: 
   };
 }
 
-export function addPluginCurve(pluginId: string, label: string, options?: PluginCurveOptions): void {
-  const item = createPluginCurveItem(pluginId, label, options);
-  const layout = activeLayouts.get(pluginId);
-  if (layout) {
-    layout.push(item);
-  } else {
-    pluginInspectorItems$.next([...pluginInspectorItems$.value, item]);
-  }
-}
-
-export function createPluginNumberItem(pluginId: string, label: string, options: PluginNumberOptions = {}): PluginInspectorItem {
+function createPluginNumberItem(pluginId: string, label: string, options: PluginNumberOptions = {}): PluginInspectorItem {
   return {
     id: nextId++,
     key: label,
@@ -578,17 +464,7 @@ export function createPluginNumberItem(pluginId: string, label: string, options:
   };
 }
 
-export function addPluginNumber(pluginId: string, label: string, options ?: PluginNumberOptions): void {
-  const item = createPluginNumberItem(pluginId, label, options);
-  const layout = activeLayouts.get(pluginId);
-  if (layout) {
-    layout.push(item);
-  } else {
-    pluginInspectorItems$.next([...pluginInspectorItems$.value, item]);
-  }
-}
-
-export function createPluginSliderItem(pluginId: string, label: string, options: PluginSliderOptions): PluginInspectorItem {
+function createPluginSliderItem(pluginId: string, label: string, options: PluginSliderOptions): PluginInspectorItem {
   // A slider needs a lowest and a highest that are real and the right way round, or it cannot be drawn and its value means nothing.
   const min = realOr(options.min ?? 0, 0);
   const given = realOr(options.max, min + 1);
@@ -617,17 +493,7 @@ export function createPluginSliderItem(pluginId: string, label: string, options:
   };
 }
 
-export function addPluginSlider(pluginId: string, label: string, options: PluginSliderOptions): void {
-  const item = createPluginSliderItem(pluginId, label, options);
-  const layout = activeLayouts.get(pluginId);
-  if (layout) {
-    layout.push(item);
-  } else {
-    pluginInspectorItems$.next([...pluginInspectorItems$.value, item]);
-  }
-}
-
-export function createPluginFilePickerItem(pluginId: string, label: string, options: PluginFilePickerOptions): PluginInspectorItem {
+function createPluginFilePickerItem(pluginId: string, label: string, options: PluginFilePickerOptions): PluginInspectorItem {
   return {
     id: nextId++,
     key: label,
@@ -636,111 +502,36 @@ export function createPluginFilePickerItem(pluginId: string, label: string, opti
     kind: 'file-picker',
     label,
     source: options.source ?? 'file-system',
+    assets: options.assets,
     multiple: options.multiple ?? false,
     thumbs: options.thumbs ?? false,
     onPick: options.onPick,
   };
 }
 
-export function addPluginFilePicker(pluginId: string, label: string, options: PluginFilePickerOptions): void {
-  const item = createPluginFilePickerItem(pluginId, label, options);
-  const layout = activeLayouts.get(pluginId);
-  if (layout) {
-    layout.push(item);
-  } else {
-    pluginInspectorItems$.next([...pluginInspectorItems$.value, item]);
-  }
-}
+/**
+ * The controls a plugin's script makes (`inspector.slider(...)` and the rest), each made for `pluginId` and handed to `put`. By default it is
+ * added to the editor's inspector; a plugin workspace collects them instead, for the surface its export is making.
+ */
+export const pluginInspectorApi = (pluginId: string, put: (item: PluginInspectorItem) => void = addPluginItem) => ({
+  filePicker: (label: string, options: PluginFilePickerOptions) => put(createPluginFilePickerItem(pluginId, label, options)),
+  slider: (label: string, options: PluginSliderOptions) => put(createPluginSliderItem(pluginId, label, options)),
+  header: (text: string, options?: PluginHeaderOptions) => put(createPluginHeaderItem(pluginId, text, options)),
+  group: (label: string, options?: PluginGroupOptions) => put(createPluginGroupItem(pluginId, label, options)),
+  gradient: (label: string, options?: PluginGradientOptions) => put(createPluginGradientItem(pluginId, label, options)),
+  curve: (label: string, options?: PluginCurveOptions) => put(createPluginCurveItem(pluginId, label, options)),
+  submenu: (label: string, options?: PluginSubmenuOptions) => put(createPluginSubmenuItem(pluginId, label, options)),
+  size: (label: string, options?: PluginSizeOptions) => put(createPluginSizeItem(pluginId, label, options)),
+  select: (label: string, options: PluginSelectOptions) => put(createPluginSelectItem(pluginId, label, options)),
+  number: (label: string, options?: PluginNumberOptions) => put(createPluginNumberItem(pluginId, label, options)),
+  toggle: (label: string, options?: PluginToggleOptions) => put(createPluginToggleItem(pluginId, label, options)),
+  color: (label: string, options?: PluginColorOptions) => put(createPluginColorItem(pluginId, label, options)),
+  text: (label: string, options?: PluginTextOptions) => put(createPluginTextItem(pluginId, label, options)),
+  fontPicker: (label: string, options?: PluginFontPickerOptions) => put(createPluginFontPickerItem(pluginId, label, options)),
+  pictures: (label: string, options: PluginPicturesOptions) => put(createPluginPicturesItem(pluginId, label, options)),
+});
 
-/** Runs a plugin's inspectorGUI export and atomically replaces its prior inspector items. */
-export function renderPluginInspector(pluginId: string, render: () => void): PluginInspectorItem[] {
-  const previous = pluginInspectorItems$.value.filter(item => item.pluginId === pluginId);
-  const next: PluginInspectorItem[] = [];
-  activeLayouts.set(pluginId, next);
-  try {
-    render();
-  } finally {
-    activeLayouts.delete(pluginId);
-  }
-
-  const layout = next.map((item, index) => ({ ...item, id: previous[index]?.id ?? item.id }));
-  const unchanged = previous.length === layout.length && previous.every((item, index) => {
-    const replacement = layout[index];
-    if (item.kind === 'file-picker' && replacement.kind === 'file-picker') {
-      return item.label === replacement.label && item.source === replacement.source && item.multiple === replacement.multiple &&
-        item.thumbs === replacement.thumbs && item.onPick === replacement.onPick;
-    }
-    if (item.kind === 'header' && replacement.kind === 'header') {
-      return item.label === replacement.label && item.level === replacement.level && item.back === replacement.back;
-    }
-    if (item.kind === 'group' && replacement.kind === 'group') {
-      return item.label === replacement.label && item.open === replacement.open && item.enabled === replacement.enabled &&
-        item.onToggle === replacement.onToggle;
-    }
-    if (item.kind === 'submenu' && replacement.kind === 'submenu') {
-      return item.label === replacement.label && item.onOpen === replacement.onOpen;
-    }
-    if (item.kind === 'select' && replacement.kind === 'select') {
-      return item.label === replacement.label && item.value === replacement.value && item.onChange === replacement.onChange &&
-        item.options.length === replacement.options.length && item.options.every((each, at) => each === replacement.options[at]);
-    }
-    if (item.kind === 'toggle' && replacement.kind === 'toggle') {
-      return item.label === replacement.label && item.value === replacement.value && item.onChange === replacement.onChange;
-    }
-    if (item.kind === 'color' && replacement.kind === 'color') {
-      return item.label === replacement.label && item.alpha === replacement.alpha && item.title === replacement.title &&
-        item.swatches === replacement.swatches && item.onChange === replacement.onChange && item.onPreview === replacement.onPreview &&
-        item.value.length === replacement.value.length && item.value.every((each, at) => each === replacement.value[at]);
-    }
-    if (item.kind === 'gradient' && replacement.kind === 'gradient') {
-      return item.label === replacement.label && item.title === replacement.title && item.swatches === replacement.swatches &&
-        item.onChange === replacement.onChange && item.onPreview === replacement.onPreview &&
-        JSON.stringify(item.value) === JSON.stringify(replacement.value);
-    }
-    if (item.kind === 'curve' && replacement.kind === 'curve') {
-      return item.label === replacement.label && item.min === replacement.min && item.max === replacement.max && item.title === replacement.title &&
-        item.presets === replacement.presets && item.onChange === replacement.onChange && item.onPreview === replacement.onPreview &&
-        JSON.stringify(item.value) === JSON.stringify(replacement.value);
-    }
-    if (item.kind === 'text' && replacement.kind === 'text') {
-      return item.label === replacement.label && item.value === replacement.value && item.placeholder === replacement.placeholder &&
-        item.onChange === replacement.onChange;
-    }
-    if (item.kind === 'pictures' && replacement.kind === 'pictures') {
-      return item.label === replacement.label && item.files === replacement.files && item.rows === replacement.rows &&
-        item.onPick === replacement.onPick;
-    }
-    if (item.kind === 'font-picker' && replacement.kind === 'font-picker') {
-      return item.label === replacement.label && item.value === replacement.value && item.onPick === replacement.onPick;
-    }
-    if (item.kind === 'number' && replacement.kind === 'number') {
-      return item.label === replacement.label && item.value === replacement.value && item.min === replacement.min &&
-        item.max === replacement.max && item.step === replacement.step && item.reset === replacement.reset &&
-        item.onChange === replacement.onChange;
-    }
-    if (item.kind === 'size' && replacement.kind === 'size') {
-      return item.label === replacement.label && item.value[0] === replacement.value[0] && item.value[1] === replacement.value[1] &&
-        item.labels[0] === replacement.labels[0] && item.labels[1] === replacement.labels[1] && item.reset === replacement.reset &&
-        item.min === replacement.min && item.max === replacement.max && item.onChange === replacement.onChange;
-    }
-    if (item.kind === 'slider' && replacement.kind === 'slider') {
-      return item.label === replacement.label && item.min === replacement.min && item.max === replacement.max &&
-        item.step === replacement.step && item.range === replacement.range && item.multiline === replacement.multiline && item.reset === replacement.reset && item.rebuild === replacement.rebuild && item.onChange === replacement.onChange;
-    }
-    return false;
-  });
-  if (unchanged) return previous;
-
-  pluginInspectorItems$.next([
-    ...pluginInspectorItems$.value.filter(item => item.pluginId !== pluginId),
-    ...layout,
-  ]);
-  return layout;
-}
-
-export function removePluginInspectorItem(id: number): void {
-  pluginInspectorItems$.next(pluginInspectorItems$.value.filter(item => item.id !== id));
-}
+export type PluginInspectorApi = ReturnType<typeof pluginInspectorApi>;
 
 export function removePluginInspectorItems(pluginId: string): void {
   pluginInspectorItems$.next(pluginInspectorItems$.value.filter(item => item.pluginId !== pluginId));
