@@ -141,6 +141,9 @@ function loadControls(plugin: PluginInfo): Loaded {
  * is reported in `pluginProblems` and does not stop the others. Cheap when nothing changed, so it can be called whenever a plugin is
  * installed, replaced or deleted, and when the app starts.
  */
+/** The plugins and versions installed when `loadPlugins` last ran, to tell when they changed. */
+let lastInstalled = '';
+
 export function loadPlugins(force = false): void {
   const scan = scanPlugins(pluginsFolder());
   const problems: PluginProblem[] = scan.problems.map(problem => ({ plugin: problem.dir, message: problem.message }));
@@ -176,6 +179,11 @@ export function loadPlugins(force = false): void {
   }
 
   pluginProblems.next(problems);
+  // A plugin with no controls (one that adds a button or a script) changes what the app shows too, so a new set of plugins or versions
+  // counts as a change even when no control came or went.
+  const installedNow = scan.plugins.map(plugin => `${plugin.id}@${plugin.version}:${plugin.missingDependencies.length}`).sort().join('|');
+  if (installedNow !== lastInstalled) changed = true;
+  lastInstalled = installedNow;
   if (changed) pluginControlsVersion.next(pluginControlsVersion.value + 1);
 }
 

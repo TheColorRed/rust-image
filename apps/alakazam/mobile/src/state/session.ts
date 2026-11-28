@@ -10,6 +10,19 @@ export const currentImage = new BehaviorSubject<AbraImage | null>(null);
 export const currentImage$ = currentImage.asObservable();
 export const editBaseImage = new BehaviorSubject<AbraImage | null>(null);
 export const editBaseImage$ = editBaseImage.asObservable();
+
+/** A picture's size in pixels, or `null` when there is no picture or it is empty. */
+export type ImageSize = { width: number; height: number };
+export const imageSize = (image: AbraImage | null): ImageSize | null =>
+  image && image.width() > 0 && image.height() > 0 ? { width: image.width(), height: image.height() } : null;
+const sameSize = (a: ImageSize | null, b: ImageSize | null) => a?.width === b?.width && a?.height === b?.height;
+/**
+ * The sizes of `currentImage` and `editBaseImage`, read when each picture arrives. A component that only needs the size renders with these
+ * and never holds the picture: a crop or a retouch frees the old picture as soon as the new one is sent, and a render that ran before React
+ * had the new one would call into the freed picture ("Raw pointer value was null").
+ */
+export const currentImageSize$ = currentImage$.pipe(map(imageSize), distinctUntilChanged(sameSize));
+export const editBaseImageSize$ = editBaseImage$.pipe(map(imageSize), distinctUntilChanged(sameSize));
 /**
  * The picture this editor session starts from when that is not the original: the project's saved base (a crop or retouch saved in an earlier
  * session). Undo goes back to it. It is null when the session starts from the original, which is already held as `originalImage`.

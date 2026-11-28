@@ -153,6 +153,11 @@ if (!metroOnly) {
   } else {
     for (const device of devices) {
       run(`Install the app with Gradle (${device})`, gradlew, [`app:install${release ? 'Release' : 'Debug'}`, '-PreactNativeDevServerPort=8081'], androidDir, { ANDROID_SERIAL: device });
+      // A debug app loads a library pushed by a native-only run (files/native-libs) before the one it was installed with, so an old pushed
+      // library would hide the one just installed. It is removed, so the app runs what was installed.
+      if (!release) {
+        spawnSync(adbCommand, ['-s', device, 'exec-out', 'run-as', appId, 'rm', '-f', 'files/native-libs/libalakazam_mobile.so'], { stdio: 'ignore' });
+      }
     }
   }
 }

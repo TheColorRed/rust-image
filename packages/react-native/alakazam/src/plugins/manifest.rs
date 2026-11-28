@@ -89,6 +89,36 @@ pub struct WorkspaceContribution {
   pub entry: String,
 }
 
+/// Where in the app a plugin's button goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonPlace {
+  /// The editor's top bar, beside save and share. When the bar has no room (a phone held upright), its actions are listed in a drawer.
+  EditorToolbar,
+}
+
+impl ButtonPlace {
+  /// Every place, by the name `plugin.yml` uses for it.
+  const ALL: [(&'static str, ButtonPlace); 1] = [("editor-toolbar", ButtonPlace::EditorToolbar)];
+
+  /// The name `plugin.yml` uses for this place.
+  pub fn name(self) -> &'static str {
+    Self::ALL.iter().find(|(_, place)| *place == self).map(|(name, _)| *name).unwrap_or_default()
+  }
+}
+
+/// A button a plugin adds to the app. Tapping it runs the default export of its script.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ButtonContribution {
+  pub id: String,
+  pub place: ButtonPlace,
+  /// What the button says, as a person sees it (beside its icon in the drawer, or as its accessibility label).
+  pub label: String,
+  /// The Lucide icon it shows, by its name on lucide.dev, like `sparkles`.
+  pub icon: String,
+  /// The script, relative to the plugin's folder. Its default export is the function run when the button is tapped.
+  pub entry: String,
+}
+
 /// A control a plugin adds to the editor. Its place is its `root` and then its `path`, and its script makes the control. A plugin can
 /// have controls under more than one root.
 #[derive(Clone, Debug, PartialEq)]
@@ -152,6 +182,8 @@ pub struct PluginManifest {
   pub scripts: Vec<ScriptContribution>,
   /// Full-screen workspaces the plugin makes available in the app.
   pub workspaces: Vec<WorkspaceContribution>,
+  /// Buttons the plugin adds to the app, such as one in the editor's top bar.
+  pub buttons: Vec<ButtonContribution>,
   /// The controls the plugin adds, under one root or several, in the order they go in their place.
   pub controls: Vec<ControlContribution>,
   /// What the plugin's store page shows. Empty when the plugin has no `store` section.
@@ -492,6 +524,26 @@ impl PluginManifest {
       workspaces.push(WorkspaceContribution { id, title, description, entry });
     }
 
+    let mut buttons = Vec::new();
+    for node in entries(contributes, "buttons")? {
+      let id = required(node, "id", "A button")?.to_string();
+      if !is_contribution_id(&id) {
+        return Err(PluginError::invalid_manifest(format!(
+          "The button id `{id}` must use lowercase words of letters and digits joined by dashes"
+        )));
+      }
+      let where_ = format!("The button `{id}`");
+      let place_name = required(node, "place", &where_)?;
+      let place = ButtonPlace::ALL.iter().find(|(name, _)| *name == place_name).map(|(_, place)| *place).ok_or_else(|| {
+        let places: Vec<&str> = ButtonPlace::ALL.iter().map(|(name, _)| *name).collect();
+        PluginError::invalid_manifest(format!("{where_} goes in `{place_name}`, which is not one of {}", places.join(", ")))
+      })?;
+      let label = required(node, "label", &where_)?.to_string();
+      let icon = required(node, "icon", &where_)?.to_string();
+      let entry = file_of(node, "entry", &where_)?;
+      buttons.push(ButtonContribution { id, place, label, icon, entry });
+    }
+
 
     let mut dependencies: Vec<Dependency> = Vec::new();
     if let Some(list) = doc.as_mapping_get("dependencies") {
@@ -616,9 +668,15 @@ impl PluginManifest {
       }
     }
 
-    if models.is_empty() && pipelines.is_empty() && scripts.is_empty() && controls.is_empty() && workspaces.is_empty() {
+    if models.is_empty()
+      && pipelines.is_empty()
+      && scripts.is_empty()
+      && controls.is_empty()
+      && workspaces.is_empty()
+      && buttons.is_empty()
+    {
       return Err(PluginError::invalid_manifest(format!(
-        "{place} adds nothing; list `models`, `pipelines`, `scripts`, `controls` or `workspaces` under `contributes`"
+        "{place} adds nothing; list `models`, `pipelines`, `scripts`, `controls`, `workspaces` or `buttons` under `contributes`"
       )));
     }
     let mut seen = HashSet::new();
@@ -627,7 +685,8 @@ impl PluginManifest {
       .map(|m| &m.id)
       .chain(pipelines.iter().map(|p| &p.id))
       .chain(scripts.iter().map(|s| &s.id))
-      .chain(workspaces.iter().map(|workspace| &workspace.id));
+      .chain(workspaces.iter().map(|workspace| &workspace.id))
+      .chain(buttons.iter().map(|button| &button.id));
     for id in ids {
       if !seen.insert(id) {
         return Err(PluginError::invalid_manifest(format!(
@@ -655,6 +714,7 @@ impl PluginManifest {
       pipelines,
       scripts,
       workspaces,
+      buttons,
       controls,
       store,
       assets,
@@ -697,6 +757,32 @@ mod tests {
     let with_author = |author: &str| FULL.replace("name: Demo\n", &format!("name: Demo\nauthor: {author}\n"));
     assert_eq!(PluginManifest::parse(&with_author(" Ada Lovelace ")).unwrap().author.as_deref(), Some("Ada Lovelace"));
     assert!(PluginManifest::parse(&with_author("[x]")).unwrap_err().to_string().contains("`author` must be text"));
+  }
+
+  #[test]
+  fn a_plugin_adds_a_button_to_a_known_place() {
+    let text = "id: demo.ask
+name: Ask
+version: 1.0.0
+contributes:
+  buttons:
+    - id: ask
+      place: editor-toolbar
+      label: Ask
+      icon: sparkles
+      entry: ask.js
+files:
+  - path: ask.js
+    sha256: abababababababababababababababababababababababababababababababab
+";
+    let manifest = PluginManifest::parse(text).unwrap();
+    assert_eq!(manifest.buttons.len(), 1, "a plugin that only adds a button adds something");
+    let button = &manifest.buttons[0];
+    assert_eq!((button.place, button.place.name(), button.label.as_str(), button.icon.as_str(), button.entry.as_str()), (ButtonPlace::EditorToolbar, "editor-toolbar", "Ask", "sparkles", "ask.js"));
+    let error = PluginManifest::parse(&text.replace("place: editor-toolbar", "place: home-screen")).unwrap_err().to_string();
+    assert!(error.contains("home-screen") && error.contains("editor-toolbar"), "{error}");
+    assert!(PluginManifest::parse(&text.replace("      icon: sparkles
+", "")).is_err(), "a button needs an icon");
   }
 
   #[test]

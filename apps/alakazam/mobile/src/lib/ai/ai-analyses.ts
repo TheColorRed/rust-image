@@ -1,33 +1,21 @@
-import { type SliderControl } from '@/src/lib/project/edit-sections';
-
 /**
- * Something the AI models find for the open photo that controls use (the faces and hair, the skin and the people), and how to find it
- * again. Whatever makes one registers it where it is made, so the regenerate button knows nothing of any model: it asks which analyses
- * a control uses, and shows itself when one of their models gives masks (the catalog's `kind`).
- */
-export type AiAnalysis = {
-  /** Every model it uses, by role. The button is there when any of them gives masks. */
-  roles: readonly string[];
-  /** The models that have to be on the device for it to run. */
-  required: readonly string[];
-  /** Whether the control uses what it finds. */
-  usedBy: (control: SliderControl) => boolean;
-  /** Throws away what was found and finds it again. */
-  regenerate: () => void;
-};
-
-/**
+ * What the AI models find for the open photo (the faces and hair, the skin and the people, the cutout of the people), and how to find each
+ * again. Whatever finds one registers it where it is found, so the top bar's "Find faces and people again" button knows nothing of any
+ * model: it asks every analysis to find its result again.
+ *
  * Order: the editor session (`editor-session.ts`) registers the analyses when it is first imported. The editor screen imports it before it
- * shows the panel that reads this list, so the list is full by then. Anything that reads it outside the editor imports the session first.
+ * shows the bar, so the list is full by then.
  */
-const registered = new Map<string, AiAnalysis>();
+const registered = new Map<string, () => void>();
 
-/** Registers an analysis under a name. Registering the same name again (Fast Refresh) replaces it. */
-export const registerAiAnalysis = (name: string, analysis: AiAnalysis) => registered.set(name, analysis);
+/**
+ * Registers how to find an analysis again under a name: throw away what was found (and what the project saved of it), so the controls
+ * that use it find it again when they next need it. Registering the same name again (Fast Refresh) replaces it.
+ */
+export const registerAiAnalysis = (name: string, regenerate: () => void) => registered.set(name, regenerate);
 
-/** The analyses a control uses. */
-export const analysesUsedBy = (control: SliderControl): AiAnalysis[] =>
-  [...registered.values()].filter(analysis => analysis.usedBy(control));
-
-/** The kinds of result in the catalog that are masks, and so can be found again by the regenerate button. */
-export const MASK_KINDS = ['mask', 'labels', 'instances'];
+/**
+ * Finds everything again, for when the first time went wrong (a face missed, the hair cut badly). Nothing runs at once: each result is
+ * found again by the controls that use it, so only what the open controls need costs anything.
+ */
+export const regenerateAiAnalyses = () => registered.forEach(regenerate => regenerate());

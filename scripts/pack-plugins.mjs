@@ -1,8 +1,7 @@
 // Packs the plugins of the repository into folders that are ready to upload, one folder for each plugin, in `target/plugin-packages`.
 //
-// A plugin is found as `packages/ai/<crate>/plugins/<folder>/plugin.yml`, or `apps/alakazam/mobile/plugins/<folder>/plugin.yml`. Its `files` are taken from the plugin's own folder, or when
-// they are not there from the `models` folder of its crate, so a model that other code reads from `models` is not copied into the
-// repository twice. Every file is checked against the SHA-256 the plugin lists, and the folder is written the way the bucket holds it:
+// Every plugin is `apps/alakazam/mobile/plugins/<folder>/plugin.yml`, the AI model plugins with their model files in their own folder. Its
+// `files` are taken from the plugin's folder, or for a built script from its build output. Every file is checked against the SHA-256 the plugin lists, and the folder is written the way the bucket holds it:
 // `plugins/<folder>/plugin.yml`, the optional `README.md` and `CHANGELOG.md`, and one installable ZIP. The folder's name is only where the plugin is kept: the plugin is named by the
 // `id` in its plugin.yml, so the folder can be called anything and can be moved without the plugin knowing.
 //
@@ -17,7 +16,6 @@ import { parse } from 'yaml';
 import { outDirOf } from './plugin-config.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const aiDir = path.join(root, 'packages/ai');
 const appDir = path.join(root, 'apps/alakazam/mobile/plugins');
 const outDir = path.join(root, 'target/plugin-packages');
 const BUCKET_URL = 'https://alakazam-image-editor.s3.us-east-1.amazonaws.com/plugins/authors/alakazam';
@@ -38,22 +36,14 @@ if (wanted.size === 0 || appPluginsToBuild.length > 0) {
 
 for (const folder of appPlugins) {
   const dir = path.join(appDir, folder);
-  if (existsSync(path.join(dir, 'plugin.yml'))) found.push({ crate: null, folder, dir });
-}
-for (const crate of readdirSync(aiDir)) {
-  const pluginsDir = path.join(aiDir, crate, 'plugins');
-  if (!existsSync(pluginsDir)) continue;
-  for (const folder of readdirSync(pluginsDir)) {
-    const dir = path.join(pluginsDir, folder);
-    if (existsSync(path.join(dir, 'plugin.yml'))) found.push({ crate, folder, dir });
-  }
+  if (existsSync(path.join(dir, 'plugin.yml'))) found.push({ folder, dir });
 }
 
 for (const folder of wanted) {
   if (!found.some((plugin) => plugin.folder === folder)) problems.push(`${folder}: no plugin folder with this name was found`);
 }
 
-for (const { crate, folder, dir } of found) {
+for (const { folder, dir } of found) {
   if (wanted.size > 0 && !wanted.has(folder)) continue;
   const manifest = parse(readFileSync(path.join(dir, 'plugin.yml'), 'utf8'));
   const out = path.join(outDir, folder);
@@ -66,11 +56,9 @@ for (const { crate, folder, dir } of found) {
   const manifestText = readFileSync(path.join(dir, 'plugin.yml'));
   zip.file('plugin.yml', manifestText);
   for (const file of files) {
-    const from = [path.join(dir, file.path), path.join(outDirOf(dir), file.path), crate && path.join(aiDir, crate, 'models', file.path)]
-      .filter(Boolean)
-      .find(existsSync);
+    const from = [path.join(dir, file.path), path.join(outDirOf(dir), file.path)].find(existsSync);
     if (!from) {
-      problems.push(`${folder}: ${file.path} is not in the plugin's folder or in ${crate}/models`);
+      problems.push(`${folder}: ${file.path} is not in the plugin's folder or its build output`);
       ok = false;
       continue;
     }

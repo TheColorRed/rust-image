@@ -25,11 +25,14 @@ export const findAction = (key: string): { control: ActionControl; section: Edit
 /**
  * Where in the stack a step runs. The beauty fixes come first, then the makeup, which is laid on the photo as layers of its own
  * (the canvas has the photo as its `base` layer and a layer for each makeup control), then the look (the moods and the
- * adjustments), so the look covers the makeup too, and then the rest. Steps keep their order within a stage.
+ * adjustments), so the look covers the makeup too, then the rest (effects, blur, sharpen), and last the overlays (title bars, the
+ * gradient), so nothing drawn on the photo blurs, tints or sharpens the words and shapes laid over it. Steps keep their order within a
+ * stage.
  */
 const stageOf = (sectionKey: string, layered: boolean): number => {
   if (layered) return 1;
   if (sectionKey === 'section-beauty') return 0;
+  if (sectionKey === 'section-overlays') return 4;
   return sectionKey === 'section-colorization' || sectionKey === 'section-adjustments' ? 2 : 3;
 };
 

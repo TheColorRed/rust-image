@@ -234,7 +234,7 @@ export type RedEyeChange = { type: 'red-eye'; x: number; y: number } | { type: '
 
 export function applyRedEyeToEditor(value: unknown): Promise<boolean> {
   const change = value as RedEyeChange;
-  if (!change || (change.type !== 'red-eye' && change.type !== 'red-eye-auto')) return false;
+  if (!change || (change.type !== 'red-eye' && change.type !== 'red-eye-auto')) return Promise.resolve(false);
   return app.editor.edit(photo => applyRedEyeChange(photo, change));
 }
 

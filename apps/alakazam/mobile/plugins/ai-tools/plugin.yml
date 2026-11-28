@@ -1,7 +1,7 @@
 $schema: https://alakazam-image-editor.s3.us-east-1.amazonaws.com/plugins/plugin.schema.json
 id: alakazam.ai-tools
 name: AI Tools
-version: 1.0.1
+version: 1.0.2
 description: "AI tools for the AI tab, run through the Alakazam API with Stability AI: make, erase, replace or recolor things, remove the background, and restyle a photo."
 
 contributes:
@@ -19,6 +19,9 @@ contributes:
             - put a boat on the water
             - make a cat appear on the couch
             - create something new in this spot
+            - add a rainbow in the sky
+            - give him a beard
+            - put sunglasses on her face
         - path: Erase
           entry: erase.js
           examples:
@@ -90,18 +93,18 @@ contributes:
 
 files:
   - path: generate.js
-    sha256: ac7e1f453229cc80578f72699049e04c1cbe8881112a83facee77837d4b9244b
+    sha256: 5ceb400879971859bf6767328dae87643d61716f7c899318a56ecb70ba8e9644
   - path: erase.js
-    sha256: e886d34693b5cb5dcca918ee51f60aff17435540e933695c8c12d885103d2542
+    sha256: c554631681d0d11e384f9549d45208a7ca78d58891f1e182939d74f76fb79b8b
   - path: replace.js
-    sha256: 6a4835b24b0ba439c132731a44c065be63432ae5d6bbaf7430655ffdeda10e51
+    sha256: 5f2c890dadc5c97eacf8137874907510044b49758ef8f822054652069b2d940f
   - path: recolor.js
-    sha256: e169e7b76f4a6780bb24f900a7e365551b8e743218ae1b572664d91f98697699
+    sha256: 1a4a1262f5b7c391f43a0c256fa7bdbfe6a7ef76fd21303107e9f8cd96407af9
   - path: remove-background.js
-    sha256: dad555583c7150f7cea01c2ad5ccac86c62c0a82f0706311c7e692dfcdbc551c
+    sha256: effc6f0338bb80d4bb4fd5821542c70db488e783504e2802183f36c8e55938da
   - path: restyle.js
-    sha256: b012f4625026c568ab44e91083961f6da4eb987d81444207f8d3fcf347986142
+    sha256: ecf3fa653d1ef05ec5bb32f5322e07a5f82920f21d5868f574cca85e51a14c60
   - path: sketch-to-picture.js
-    sha256: 9fa2e0009f89b5f5ba3cf028ebeaa189cf7b444c7db9aec484e30668546fabc5
+    sha256: de324495f22dcd04490be9cef5b4468e55405158ab47892744e2e366b39c8ddb
   - path: style-from-photo.js
-    sha256: 3247715b23e52ac731f0d9eae6b6eb597db6003955934086cc3c8a13918eda9c
+    sha256: b4bf722b8a9dd2634be80962498eb51b5fb87efe9e24ee37a3351dc708351b1d

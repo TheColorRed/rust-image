@@ -4,19 +4,14 @@ import { RangeSlider } from '@/src/components/range-slider';
 import { Slider } from '@/src/components/slider';
 import { PersonEveryoneButton } from '@/src/components/tools/person-selection-tool';
 import { GLOW_COLORS, INFRARED_COLORS, NEON_COLORS, SHADE_COLORS, TAN_COLORS, colorAlongBar, hueColors } from '@/src/lib/ui/color-bars';
-import { missingModels } from '@/src/lib/ai/ai-model-availability';
-import { MASK_KINDS, analysesUsedBy } from '@/src/lib/ai/ai-analyses';
-import { aiModelList, aiModelList$, aiModelsRequested } from '@/src/state/ai-models';
-import { aiProgress, aiProgress$ } from '@/src/state/ai-progress';
 import { useSliderPreview } from '@/src/hooks/useSliderPreview';
-import { findSection, isMultiSlider, type PickerControl, controlsWith, mixedParent, sliderSpecs, sliderValues, pillFormatAt, pillText, rangePillText } from '@/src/lib/project/edit-sections';
+import { findSection, isMultiSlider, type PickerControl, mixedParent, sliderSpecs, sliderValues, pillFormatAt, pillText, rangePillText } from '@/src/lib/project/edit-sections';
 import { editorPreview } from '@/src/lib/editor/editor-preview';
 import { adjustmentKey } from '@/src/lib/beauty/skin-adjustments';
 import { useTheme } from '@/src/lib/ui/theme';
 import { sliderCommitRequested, sliderResetRequested$ } from '@/src/state/commands';
 import { activeSectionKey$, adjustments$, adjustments as adjustmentsState, historyVersion as historyVersionState, historyVersion$, isPersonControlFocused$, openSliderState, openSliderState$, areaOutlinesHidden } from '@/src/state/edits';
 import { personOutlinesVisible, personSelection, personSelection$ } from '@/src/state/person-selection';
-import ScanFace from 'lucide-react-native/icons/scan-face';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useObservable, useSyncObservable } from 'react-rx';
@@ -42,8 +37,6 @@ export function SliderEditor() {
   const isPersonControlFocused = useObservable(isPersonControlFocused$, false);
   const historyVersion = useObservable(historyVersion$, historyVersionState.value);
   // The AI is working while the bar under the photo shows, and finding the faces again then would only start the work over.
-  const aiWorking = Object.keys(useObservable(aiProgress$, aiProgress.value)).length > 0;
-  const catalog = useObservable(aiModelList$, aiModelList.value);
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const onLiveChange = useSliderPreview(control?.kind === 'slider' ? control : undefined);
@@ -115,41 +108,6 @@ export function SliderEditor() {
 
   const everyone = isPersonControlFocused ? <PersonEveryoneButton /> : null;
 
-  // Finds again what the control's models found, for when the first time went wrong, redoing only what this control uses. The
-  // analyses a control uses say which models they have (see `ai-analyses`), and the button is there when one of those models gives
-  // masks (the catalog's `kind`), so a model added to the catalog needs nothing here. Until the catalog has been read, it is there.
-  // The controls worked together with this one (the tabs of Pop Art) share its analyses, so they all show that the work is not done.
-  const analyses = [
-    ...new Set(controlsWith(findSection(sectionKey).controls, control.key).concat(control).flatMap(analysesUsedBy)),
-  ];
-  const givesMasks =
-    analyses.length > 0 &&
-    (catalog.length === 0 ||
-      catalog.some(
-        model =>
-          analyses.some(analysis => analysis.roles.includes(model.id)) &&
-          model.kinds.some(kind => MASK_KINDS.includes(kind)),
-      ));
-  const rescan = givesMasks ? (
-    <Pressable
-      disabled={aiWorking}
-      onPress={() => {
-        if (aiWorking) return;
-        const regenerate = () => analyses.forEach(analysis => analysis.regenerate());
-        const required = [...new Set(analyses.flatMap(analysis => analysis.required))];
-        if (missingModels(required).length > 0) {
-          aiModelsRequested.next({ title: control.label, roles: required, onReady: regenerate });
-        } else regenerate();
-      }}
-      hitSlop={8}
-      style={[styles.backChip, aiWorking && { opacity: 0.4 }]}
-      accessibilityRole="button"
-      accessibilityState={{ disabled: aiWorking }}
-      accessibilityLabel="Find the face again"
-    >
-      <ScanFace color={colors.textPrimary} size={16} />
-    </Pressable>
-  ) : null;
 
   // The bar that picks this control's slider, when it has one in place of the plain slider.
   const barKindAt = (index: number) => {
@@ -204,7 +162,6 @@ export function SliderEditor() {
           <View style={styles.sliderHeader}>
             <View style={styles.sliderHeaderSpacer} />
             {everyone}
-            {rescan}
           </View>
         )}
         {tabulated && (
@@ -344,10 +301,7 @@ export function SliderEditor() {
               // A single slider carries the buttons in its own header.
               trailing={
                 !isMultiSlider(control) && index === 0 ? (
-                  <>
-                    {everyone}
-                    {rescan}
-                  </>
+                  everyone
                 ) : undefined
               }
               label={spec.label}

@@ -50,7 +50,8 @@ function entriesOf(manifest) {
   const controls = (manifest.contributes?.controls ?? []).flatMap(group => (group.items ?? []).map(item => item.entry));
   const scripts = (manifest.contributes?.scripts ?? []).map(script => script.entry);
   const workspaces = (manifest.contributes?.workspaces ?? []).map(workspace => workspace.entry);
-  return [...new Set([...controls, ...scripts, ...workspaces])];
+  const buttons = (manifest.contributes?.buttons ?? []).map(button => button.entry);
+  return [...new Set([...controls, ...scripts, ...workspaces, ...buttons])];
 }
 
 /** Replaces the manifest's files block with the built entries and their hashes. */

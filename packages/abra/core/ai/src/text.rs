@@ -200,6 +200,38 @@ impl TextFeed {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::{AiModel, AiOutput};
+
+  /// The text model the app ships, in its plugin folder. Without Git LFS the file is a small pointer, not a model, and the tests that need
+  /// it do nothing.
+  fn shipped_model() -> Option<AiModel> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../apps/alakazam/mobile/plugins/ai-bge-small-en/bge_small_en_v1_5.onnx");
+    (std::fs::metadata(path).map(|metadata| metadata.len()).unwrap_or(0) > 1_000_000).then(|| AiModel::load(path).unwrap())
+  }
+
+  fn embed(p_model: &AiModel, p_text: &str) -> Embedding {
+    match p_model.run_text(p_text).unwrap() {
+      AiOutput::Embedding(embedding) => embedding,
+      _ => panic!("a text model gives an embedding"),
+    }
+  }
+
+  #[test]
+  fn texts_that_mean_the_same_are_closer_than_texts_that_do_not() {
+    let Some(model) = shipped_model() else { return };
+    let remove = embed(&model, "remove the person in the background");
+    let erase = embed(&model, "erase the man behind her");
+    let lipstick = embed(&model, "make her lips red");
+    assert!(remove.similarity(&erase) > remove.similarity(&lipstick) + 0.1);
+    assert!((remove.similarity(&remove) - 1.0).abs() < 1e-4, "a text is the same as itself");
+  }
+
+  #[test]
+  fn a_text_model_refuses_a_picture() {
+    let Some(model) = shipped_model() else { return };
+    assert!(model.run(&abra_core::Image::new(4, 4)).is_err());
+  }
+
 
   #[test]
   fn similarity_is_the_cosine_of_the_angle() {

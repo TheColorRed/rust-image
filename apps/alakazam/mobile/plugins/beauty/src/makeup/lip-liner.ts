@@ -3,6 +3,7 @@ import { gaussianBlur } from '@abra/core/filters';
 import { Mask, type MaskLike } from '@abra/core/mask';
 import {
   belongsTo,
+  colorFromText,
   toolKey,
   derivedFor,
   owning,
@@ -11,7 +12,7 @@ import {
   type Painting,
   type ToolContext,
 } from '@alakazam/sdk';
-import { lipBlend, lipSwatches } from './lips';
+import { lipBlend, lipSwatches, lipValues } from './lips';
 import { MAKEUP_MODELS, makeupMasks } from './makeup-models';
 
 /** How wide the line is, as a fraction of the width of the mouth: the least (the Width slider's 0) and the most (its 1). */
@@ -81,6 +82,7 @@ export default function (): EditControl {
     defaultValue: [1 - 358 / 360, 0.4, 0.8, 0.8, 0.8],
     picker: ['hue', undefined, undefined, undefined, undefined],
     swatches: lipSwatches,
+    fromText: colorFromText({ slider: toolKey('slider-lip-liner'), description: 'the color of the lip liner', values: lipValues }),
     // The AI finds the lips once, when the control opens; dragging only changes the line.
     preload: makeupMasks,
     layer: {

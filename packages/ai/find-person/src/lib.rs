@@ -1,13 +1,12 @@
 //! YOLO26 instance segmentation for selecting people in an image.
 //!
-//! [`PersonSegmenter`] is [`AiModel`] with the model's manifest built in, so a caller only needs the `.onnx` file.
+//! [`PersonSegmenter`] is [`AiModel`]: the model's manifest is the `.yml` beside the `.onnx` (the app ships both in its `ai-person-detection`
+//! plugin).
 
 use abra_ai_core::{AiError, AiModel, AiOutput, Bounds, ImageAi, Instance, ReportsProgress};
 use abra_core::Image;
 pub use mask::Mask;
 use std::path::Path;
-
-const MANIFEST: &str = include_str!("../models/yolo26n-seg.yml");
 
 /// The bounds of one detected person, in source-image pixels.
 pub type PersonBounds = Bounds;
@@ -83,7 +82,7 @@ impl ImageAi for PersonSegmenter {
   /// The caller decides where the model lives. It must have this model's input and output layout.
   fn load(p_model_path: impl AsRef<Path>) -> Result<Self, AiError> {
     Ok(Self {
-      model: AiModel::load_with_manifest(p_model_path, MANIFEST)?,
+      model: AiModel::load(p_model_path)?,
     })
   }
 
@@ -121,6 +120,9 @@ impl ReportsProgress for PersonSegmenter {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// The model the app ships, in its plugin folder, with its manifest beside it.
+  const MODEL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../apps/alakazam/mobile/plugins/ai-person-detection/yolo26n-seg.onnx");
   use abra_core::{Channels, Image};
 
   /// A person whose box and mask cover `(x, y, w, h)` of a 20 x 20 photo.
@@ -177,8 +179,8 @@ mod tests {
   }
 
   #[test]
-  fn the_built_in_manifest_describes_instances() {
-    let manifest = abra_ai_core::Manifest::parse(MANIFEST).unwrap();
+  fn the_shipped_manifest_describes_instances() {
+    let manifest = abra_ai_core::Manifest::load(MODEL).unwrap();
     assert_eq!(manifest.decoder(), Some("instance-segmentation"));
     assert!(abra_ai_core::InputSpec::from_manifest(&manifest).is_ok());
     assert!(abra_ai_core::Decoder::from_manifest(&manifest).is_ok());

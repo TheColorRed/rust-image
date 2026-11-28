@@ -48,7 +48,7 @@ impl AiModel {
   /// - `p_onnx_path`: Path to the ONNX model file.
   pub fn load(p_onnx_path: impl AsRef<Path>) -> Result<Self, AiError> {
     let manifest = Manifest::load(p_onnx_path.as_ref())?;
-    Self::with_manifest(p_onnx_path, manifest)
+    Self::from_manifest(p_onnx_path, manifest)
   }
 
   /// Loads a model with a manifest that did not come from a file, such as one a catalog lists or an app ships.
@@ -56,10 +56,14 @@ impl AiModel {
   /// - `p_onnx_path`: Path to the ONNX model file.
   /// - `p_manifest`: The YAML of the model's manifest.
   pub fn load_with_manifest(p_onnx_path: impl AsRef<Path>, p_manifest: &str) -> Result<Self, AiError> {
-    Self::with_manifest(p_onnx_path, Manifest::parse(p_manifest)?)
+    Self::from_manifest(p_onnx_path, Manifest::parse(p_manifest)?)
   }
 
-  fn with_manifest(p_onnx_path: impl AsRef<Path>, p_manifest: Manifest) -> Result<Self, AiError> {
+  /// Loads a model with a manifest already read, such as the one beside it read another way (`Manifest::load(path)?.with_decoder(..)`).
+  ///
+  /// - `p_onnx_path`: Path to the ONNX model file.
+  /// - `p_manifest`: The manifest that says how the model is fed and read.
+  pub fn from_manifest(p_onnx_path: impl AsRef<Path>, p_manifest: Manifest) -> Result<Self, AiError> {
     let feed = if p_manifest.decoder() == Some("embedding") {
       Feed::Text(TextFeed::from_manifest(&p_manifest, p_onnx_path.as_ref())?)
     } else {

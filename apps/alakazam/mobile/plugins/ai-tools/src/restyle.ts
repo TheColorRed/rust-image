@@ -6,6 +6,8 @@ const TOOL_KEY = toolKey('restyle');
 /** AI > Restyle: redraws the photo as described, keeping where everything is (Stability AI Control Structure). */
 export default (): EditControl => ({
   kind: 'tool',
+  // It sends the photo to Stability AI, which costs money for every picture, so the assistant prefers a tool on the device that does the same.
+  cloud: true,
   key: TOOL_KEY,
   panel: 'photo',
   label: 'Restyle',
@@ -16,7 +18,8 @@ export default (): EditControl => ({
   },
   onApply: answers => {
     const { prompt } = answers as { prompt: string };
-    void edit(TOOL_KEY, { notice: 'Restyling', detail: prompt, failure: 'Could not restyle it' }, (photo, keep) =>
+    // Returned, so a caller (the assistant running steps) can wait for the photo to be done.
+    return edit(TOOL_KEY, { notice: 'Restyling', detail: prompt, failure: 'Could not restyle it' }, (photo, keep) =>
       redrawPhoto('control-structure', { prompt }, photo, keep),
     );
   },

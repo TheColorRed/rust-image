@@ -127,23 +127,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "abra-object-removal"
-version = "1.0.0"
-dependencies = [
- "abra-ai-core",
- "mask",
-]
-
-[[package]]
 name = "abra-super-resolution"
-version = "1.0.0"
-dependencies = [
- "abra-ai-core",
- "abra-core",
-]
-
-[[package]]
-name = "abra-text-embedding"
 version = "1.0.0"
 dependencies = [
  "abra-ai-core",

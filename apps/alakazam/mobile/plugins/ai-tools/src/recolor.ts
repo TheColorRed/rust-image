@@ -6,6 +6,8 @@ const TOOL_KEY = toolKey('recolor');
 /** AI > Recolor: say what to find in the photo and its new color (Stability AI Search and Recolor). */
 export default (): EditControl => ({
   kind: 'tool',
+  // It sends the photo to Stability AI, which costs money for every picture, so the assistant prefers a tool on the device that does the same.
+  cloud: true,
   key: TOOL_KEY,
   panel: 'photo',
   label: 'Recolor',
@@ -23,7 +25,8 @@ export default (): EditControl => ({
   onApply: answers => {
     const { select, prompt } = answers as { select: string; prompt: string };
     // The service draws what `prompt` describes where `select` was found, so the prompt names the thing as well as its color.
-    void edit(TOOL_KEY, { notice: 'Recoloring', detail: `${select} → ${prompt}`, failure: 'Could not recolor it' }, (photo, keep) =>
+    // Returned, so a caller (the assistant running steps) can wait for the photo to be done.
+    return edit(TOOL_KEY, { notice: 'Recoloring', detail: `${select} → ${prompt}`, failure: 'Could not recolor it' }, (photo, keep) =>
       redrawPhoto('search-and-recolor', { select_prompt: select, prompt: `${select}, ${prompt}` }, photo, keep),
     );
   },

@@ -208,6 +208,9 @@ async function appRequest(serverUrl, method, route, bodyPath, extraHeaders = {})
     try {
       return await requestOnce(serverUrl, method, route, bodyPath, extraHeaders);
     } catch (error) {
+      // The app answered with an error (it refused the file, say), or the file to send is not on this computer: trying again would fail the
+      // same way forever, so the sync stops and says why. Only a lost connection is worth waiting out.
+      if (error.answered || error.code === 'ENOENT') throw error;
       console.warn(chalk.yellow(`Connection to Alakazam was interrupted; retrying ${method} ${route} when it is available.`));
       await new Promise(resolve => setTimeout(resolve, reconnectDelayMs));
     }
@@ -241,7 +244,7 @@ async function requestOnce(serverUrl, method, route, bodyPath, extraHeaders = {}
       response.setEncoding('utf8').on('data', chunk => { body += chunk; });
       response.on('end', () => {
         if (response.statusCode && response.statusCode >= 200 && response.statusCode < 300) resolve(body);
-        else reject(new Error(`App server returned ${response.statusCode}: ${body || 'request failed'}`));
+        else reject(Object.assign(new Error(`App server returned ${response.statusCode}: ${body || 'request failed'}`), { answered: true }));
       });
     });
     request.once('error', reject);
@@ -306,6 +309,7 @@ async function buildAndPush(plugin) {
       ...(plugin.manifest.contributes?.controls ?? []).flatMap(group => (group.items ?? []).map(item => item.entry)),
       ...(plugin.manifest.contributes?.scripts ?? []).map(script => script.entry),
       ...(plugin.manifest.contributes?.workspaces ?? []).map(workspace => workspace.entry),
+      ...(plugin.manifest.contributes?.buttons ?? []).map(button => button.entry),
     ]);
     // A big file the app already has with the same hash is not sent again: the app fills it in from the installed plugin. A small file is always
     // sent, because this server cannot tell whether the app installed the last send: after one that failed it would go on skipping a file the app

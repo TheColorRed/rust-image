@@ -15,7 +15,13 @@ import { pluginPinch$, pluginPinchClaim, pluginPinchListeners, pluginTouch$, plu
 import { missingModels } from '@/src/lib/ai/ai-model-availability';
 import { framedPeople } from '@/src/lib/ai/analysis';
 import { aiModelLifetimes, registerAiModel, releaseAiModel, runWithAiModel } from '@/src/lib/ai/model-warmth';
-import { commitRetouch } from '@/src/lib/editor/editor-history';
+import { commitRetouch, commitSlider } from '@/src/lib/editor/editor-history';
+import { findableControls, fromTextOf, locateControl } from '@/src/lib/ai/find-control';
+import { warn } from '@/src/lib/log';
+import { cloud } from '@/src/lib/ai/cloud';
+import { askChoiceDialog, askTextDialog, type AskChoiceOptions, type AskTextOptions } from '@/src/state/plugin-dialogs';
+import { EDIT_SECTIONS, leafControls, sliderDefault, type EditControl, type ReadSettings } from '@/src/lib/project/edit-sections';
+import { selectControlRequested } from '@/src/state/commands';
 import { flushFullReplay } from '@/src/lib/editor/editor-replay';
 import { saveOpenProject } from '@/src/lib/editor/editor-session';
 import { installedFamilies, renderText } from '@/src/lib/fonts/text-image';
@@ -24,7 +30,7 @@ import { pluginInspectorApi } from '@/src/lib/plugins/plugin-inspector';
 import { aiModelList, aiModelsRequested } from '@/src/state/ai-models';
 import { type AiPendingNoticeText, aiProgress, aiProgress$, dropAiTask, finishAiTask, setAiPendingNotice, startAiTask } from '@/src/state/ai-progress';
 import { people$ } from '@/src/state/analysis';
-import { adjustments$ } from '@/src/state/edits';
+import { activeSectionKey, adjustments, adjustments$, appliedActions, openGroupKey } from '@/src/state/edits';
 import { timeline$ } from '@/src/state/history';
 import { areaRings, areas, areas$, setArea } from '@/src/state/draw-area';
 import { currentImage, sessionPhase, sessionPhase$, setBusy } from '@/src/state/session';
@@ -46,6 +52,7 @@ export { makeupMasks as faceMasks } from '@/src/lib/beauty/makeup-masks';
 export { derivedFor } from '@/src/lib/editor/editor-preloads';
 export { areaMask, areaSpots } from '@/src/lib/native/area-mask';
 export { owning, release } from '@/src/lib/native/native-handles';
+export { amountFromText, colorFromText } from '@/src/lib/project/edit-sections/from-text';
 export { swatchesOf } from '@/src/lib/project/edit-sections/swatches';
 export { setAiPendingNotice } from '@/src/state/ai-progress';
 export type { ControlScript, EditControl, SliderControl, ToolContext } from '@alakazam/sdk';
@@ -151,7 +158,80 @@ const brushOf = (color: ColorLike, size: number, opacity: number): BrushLike[] =
   return steps;
 };
 
+/** Shows a control in the editor: its section, the group it is in, and the control itself, as a tap on it would. An action is not tapped. */
+const openControl = (key: string): boolean => {
+  const found = locateControl(EDIT_SECTIONS, key);
+  if (!found) return false;
+  activeSectionKey.next(found.section.key);
+  const group = found.groups.filter(each => each.kind === 'group').pop();
+  openGroupKey.next(group?.key ?? null);
+  if (found.control.kind !== 'action') selectControlRequested.next(found.control);
+  return true;
+};
+
 export const app = {
+  /**
+   * Every control of the editor, the app's own and the plugins', for finding one from what a person typed. Each lists how a person might ask
+   * for it (`examples`) and the settings it takes from words (`settings`, from its `fromText`).
+   */
+  controls: {
+    /** The controls a person can find by typing: key, the name they see, examples, and the settings they take from words, if any. */
+    findable: () => findableControls(EDIT_SECTIONS),
+    /**
+     * Makes the edit `read` describes on the control `key` (its `fromText` says how) and shows the control, as if the person had set it:
+     * one step to undo. An action that takes nothing from words is applied as it is (unless it is on already and taps would take it off).
+     * False when there is no such control, it takes nothing from words, or `read` says nothing it can use.
+     */
+    apply: async (key: string, read: ReadSettings): Promise<boolean> => {
+      const control = locateControl(EDIT_SECTIONS, key)?.control;
+      if (!control) return false;
+      const fromText = fromTextOf(control);
+      const edit =
+        fromText?.edit(read, sliderKey => adjustments.value[sliderKey]) ??
+        (control.kind === 'action' && !fromText && (control.repeatable || !appliedActions.value.includes(control.key))
+          ? { actions: [control.key] }
+          : undefined);
+      if (!edit) return false;
+      if ('tool' in edit) {
+        // The tool is shown, then run with the answers, as a tap on its button after filling in its dialog would; it shows its own progress.
+        // Its work is waited for, so the next step of a request starts from the photo it made.
+        const tool = locateControl(EDIT_SECTIONS, edit.tool)?.control;
+        if (tool?.kind !== 'tool' || !tool.onApply) return false;
+        openControl(edit.tool);
+        try {
+          await tool.onApply(edit.answers);
+        } catch (error) {
+          warn('assistant', `${tool.label} did not run:`, errorMessage(error));
+        }
+        return true;
+      }
+      const leaf = (leafKey: string): EditControl | undefined =>
+        EDIT_SECTIONS.flatMap(section => leafControls(section.controls)).find(each => each.key === leafKey);
+      if ('slider' in edit) {
+        const slider = leaf(edit.slider);
+        if (slider?.kind !== 'slider') return false;
+        if ('set' in edit) {
+          // Only the places that were read change; the others keep what the slider holds, or their defaults.
+          const now = adjustments.value[slider.key] ?? sliderDefault(slider);
+          const values = Array.isArray(now) ? [...now] : [now];
+          for (const [at, value] of Object.entries(edit.set)) values[Number(at)] = value;
+          commitSlider(slider, values);
+        } else {
+          commitSlider(slider, edit.value);
+        }
+        // A group's words set a slider inside it (Hair sets Hair Color): that slider is shown, not the group with whatever was open before.
+        return openControl(control.kind === 'group' ? slider.key : key);
+      }
+      const actions = edit.actions.map(leaf);
+      if (actions.length === 0 || actions.some(action => action?.kind !== 'action')) return false;
+      openControl(key);
+      // An action applies as a tap on it does, so it shows at once and a repeatable one (Rotate) adds a step each time.
+      for (const action of actions) selectControlRequested.next(action!);
+      return true;
+    },
+    /** Shows the control `key` in the editor without changing it. False when there is no such control. */
+    open: openControl,
+  },
   /** The app's color picker, the same one a plugin's `inspector.color` opens. */
   colors: {
     /**
@@ -482,6 +562,13 @@ classes: [${spec.classes.join(', ')}]
     save: () => saveOpenProject(),
   },
   tools: { setMessage: (key: string, message: string | null) => setToolMessage(key, message) },
+  /** AI that runs on the server, through the Alakazam API. */
+  cloud,
+  /** Small dialogs a plugin awaits: a line of text, or one of a few choices. `null` when the person cancels. */
+  dialogs: {
+    text: (options: AskTextOptions) => askTextDialog.pick(options),
+    choose: (options: AskChoiceOptions) => askChoiceDialog.pick(options),
+  },
 };
 
 /**

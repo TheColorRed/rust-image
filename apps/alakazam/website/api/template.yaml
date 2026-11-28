@@ -29,6 +29,10 @@ Resources:
               Resource:
                 - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.stability.*
                 - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/stability.*
+                # The text model that reads a control's settings out of what a person typed (`/ai/understand`).
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/google.gemma-3-4b-it
+                # The careful model, for picking the tool that does what was asked (`careful` requests).
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/google.gemma-3-27b-it
             # Stability's models are sold through AWS Marketplace: Bedrock checks the account's subscription when one is
             # called, and makes it on the first call, as the caller. Without these the call is refused (AccessDeniedException).
             - Effect: Allow

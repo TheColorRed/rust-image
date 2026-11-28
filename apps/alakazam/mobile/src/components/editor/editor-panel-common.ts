@@ -24,19 +24,16 @@ export function useFocusedControl() {
 export function createStyles(colors: ReturnType<typeof useTheme>['colors']) {
   return StyleSheet.create({
     panel: { backgroundColor: colors.surface, paddingTop: 10 },
-    history: { height: 36, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 24 },
+    // Three parts in a row: the trail on the left and the clear buttons on the right share what is left after undo and redo, equally, so undo and
+    // redo stay in the middle and nothing is laid over them on a narrow screen. A long trail is cut short inside its share.
+    history: { height: 36, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 12 },
+    historyButtons: { flexDirection: 'row', alignItems: 'center', gap: 24 },
     historyButton: { padding: 6 },
-    // Pinned to the left so the undo and redo buttons stay centered; long trails are cut short rather than reaching them.
-    breadcrumbs: {
-      position: 'absolute',
-      left: 16,
-      maxWidth: '35%',
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-    },
-    backGap: { marginRight: 10 },
-    clearButtons: { position: 'absolute', right: 16, flexDirection: 'row', alignItems: 'center', gap: 10 },
+    breadcrumbs: { flex: 1, flexBasis: 0, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 4 },
+    // A crumb gives up its width before the buttons do, and its text ends in "…".
+    crumbItem: { flexShrink: 1, minWidth: 0 },
+    backGap: { marginRight: 10, flexShrink: 0 },
+    clearButtons: { flex: 1, flexBasis: 0, minWidth: 0, flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 8 },
     crumb: { color: colors.textTertiary, fontSize: 12 },
     crumbCurrent: { color: colors.textPrimary, fontSize: 12, fontWeight: '600' },
     controls: { justifyContent: 'center' },

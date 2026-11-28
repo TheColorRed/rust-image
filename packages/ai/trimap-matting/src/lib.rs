@@ -91,11 +91,16 @@ mod tests {
     (Image::new_from_pixels(120, 80, pixels, Channels::RGBA), Mask::from_values(120, 80, trimap))
   }
 
+  /// The app's plugin that ships the model with this file name.
+  fn plugin_of(p_name: &str) -> &'static str {
+    if p_name.contains("base") { "ai-edge-refinement-base" } else { "ai-edge-refinement-small" }
+  }
+
   /// The alpha of the middle row of the test photo, from the model with this file name.
   fn middle_row(p_name: &str) -> Vec<u8> {
     let (photo, trimap) = photo_and_trimap();
     let model =
-      TrimapMatting::load(concat!(env!("CARGO_MANIFEST_DIR"), "/models/").to_string() + p_name + ".onnx").unwrap();
+      TrimapMatting::load(format!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../apps/alakazam/mobile/plugins/{}/{}.onnx"), plugin_of(p_name), p_name)).unwrap();
     let alpha = model.refine(&photo, &trimap).unwrap_or_else(|error| panic!("{p_name}: {error}"));
     assert_eq!((alpha.width(), alpha.height()), (120, 80), "{p_name}");
     alpha.values()[40 * 120..41 * 120].to_vec()
@@ -119,7 +124,7 @@ mod tests {
   #[test]
   fn a_trimap_is_required() {
     let model =
-      TrimapMatting::load(concat!(env!("CARGO_MANIFEST_DIR"), "/models/vitmatte-small-composition-1k.onnx")).unwrap();
+      TrimapMatting::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../apps/alakazam/mobile/plugins/ai-edge-refinement-small/vitmatte-small-composition-1k.onnx")).unwrap();
     assert!(model.process(&photo_and_trimap().0).is_err());
   }
 

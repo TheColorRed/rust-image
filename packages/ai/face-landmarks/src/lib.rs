@@ -3,14 +3,12 @@
 //! [`FaceLandmarker`] accepts a square crop containing one face and returns MediaPipe's 478-point
 //! mesh in that crop's pixel coordinates. A face detector is intentionally kept separate: callers
 //! can use the detector appropriate for their workflow, then pass its square face crop here.
-//! It is [`AiModel`] with the model's manifest built in.
+//! It is [`AiModel`]: the model's manifest is the `.yml` beside the `.onnx` (the app ships both in its `ai-face-landmarks` plugin).
 
 use abra_ai_core::{AiError, AiModel, AiOutput, ImageAi, ReportsProgress};
 pub use abra_ai_core::{Landmark as FaceLandmark, Landmarks as FaceLandmarks};
 use abra_core::Image;
 use std::path::Path;
-
-const MANIFEST: &str = include_str!("../models/face_landmarks_detector.yml");
 
 /// Extracts MediaPipe's 478-point facial mesh from a square face crop.
 pub struct FaceLandmarker {
@@ -28,7 +26,7 @@ impl ImageAi for FaceLandmarker {
   /// Loads a 478-point MediaPipe Face Landmarker ONNX model from `p_model_path`.
   fn load(p_model_path: impl AsRef<Path>) -> Result<Self, AiError> {
     Ok(Self {
-      model: AiModel::load_with_manifest(p_model_path, MANIFEST)?,
+      model: AiModel::load(p_model_path)?,
     })
   }
 
@@ -58,9 +56,12 @@ impl ReportsProgress for FaceLandmarker {
 mod tests {
   use super::*;
 
+  /// The model the app ships, in its plugin folder, with its manifest beside it.
+  const MODEL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../apps/alakazam/mobile/plugins/ai-face-landmarks/face_landmarks_detector.onnx");
+
   #[test]
-  fn the_built_in_manifest_describes_landmarks() {
-    let manifest = abra_ai_core::Manifest::parse(MANIFEST).unwrap();
+  fn the_shipped_manifest_describes_landmarks() {
+    let manifest = abra_ai_core::Manifest::load(MODEL).unwrap();
     assert_eq!(manifest.decoder(), Some("landmarks"));
     assert!(abra_ai_core::InputSpec::from_manifest(&manifest).is_ok());
     assert!(abra_ai_core::Decoder::from_manifest(&manifest).is_ok());
@@ -68,7 +69,7 @@ mod tests {
 
   #[test]
   fn runs_the_bundled_model() {
-    let model = concat!(env!("CARGO_MANIFEST_DIR"), "/models/face_landmarks_detector.onnx");
+    let model = MODEL;
     // Without Git LFS the file is a small pointer, not a model.
     if std::fs::metadata(model).map(|metadata| metadata.len()).unwrap_or(0) < 1_000_000 {
       return;

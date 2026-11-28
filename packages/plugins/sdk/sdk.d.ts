@@ -151,6 +151,169 @@ export declare function areaSpots(rings: number[][][], width: number, height: nu
 
 export type AiPendingNoticeText = { text: string; subText?: string; detail?: string };
 /** Summary of an AI model available to the app. */
+
+// #region The Alakazam API: AI that runs on the server (Stability AI image services, reading settings from words)
+
+/** The picture formats the Stability services answer in. */
+export type StabilityOutputFormat = 'png' | 'jpeg' | 'webp';
+
+export type StabilityStylePreset =
+  | '3d-model'
+  | 'analog-film'
+  | 'anime'
+  | 'cinematic'
+  | 'comic-book'
+  | 'digital-art'
+  | 'enhance'
+  | 'fantasy-art'
+  | 'isometric'
+  | 'line-art'
+  | 'low-poly'
+  | 'modeling-compound'
+  | 'neon-punk'
+  | 'origami'
+  | 'photographic'
+  | 'pixel-art'
+  | 'tile-texture';
+
+/** Fields most services share. Pictures are base64 text. */
+type Common = {
+  /** 0 picks a random seed (0 to 4294967294). */
+  seed?: number;
+  /** Defaults to 'png'. */
+  output_format?: StabilityOutputFormat;
+};
+type Prompted = Common & {
+  /** What to draw (up to 10000 characters). */
+  prompt: string;
+  /** What to keep out of the picture. */
+  negative_prompt?: string;
+};
+
+/**
+ * The parameters each Stability AI Image Service takes, named as Bedrock names them.
+ * See https://docs.aws.amazon.com/bedrock/latest/userguide/stable-image-services.html
+ */
+export type StabilityParams = {
+  'creative-upscale': Prompted & { image: string; creativity?: number; style_preset?: StabilityStylePreset };
+  'conservative-upscale': Prompted & { image: string; creativity?: number };
+  'fast-upscale': { image: string; output_format: StabilityOutputFormat };
+  /** Without `mask`, the transparent pixels of `image` are filled in. */
+  inpaint: Prompted & { image: string; mask?: string; grow_mask?: number; style_preset?: StabilityStylePreset };
+  /** At least one of `left`, `right`, `up`, `down` (pixels, 0 to 2000) must be set. */
+  outpaint: Common & {
+    image: string;
+    prompt?: string;
+    creativity?: number;
+    left?: number;
+    right?: number;
+    up?: number;
+    down?: number;
+    style_preset?: StabilityStylePreset;
+  };
+  'search-and-recolor': Prompted & { image: string; select_prompt: string; grow_mask?: number; style_preset?: StabilityStylePreset };
+  'search-and-replace': Prompted & { image: string; search_prompt: string; grow_mask?: number; style_preset?: StabilityStylePreset };
+  erase: Common & { image: string; mask?: string; grow_mask?: number };
+  'remove-background': { image: string; output_format?: StabilityOutputFormat };
+  'control-sketch': Prompted & { image: string; control_strength?: number; style_preset?: StabilityStylePreset };
+  'control-structure': Prompted & { image: string; control_strength?: number; style_preset?: StabilityStylePreset };
+  'style-guide': Prompted & { image: string; fidelity?: number; aspect_ratio?: string; style_preset?: StabilityStylePreset };
+  'style-transfer': Common & {
+    init_image: string;
+    style_image: string;
+    prompt?: string;
+    negative_prompt?: string;
+    composition_fidelity?: number;
+    style_strength?: number;
+    change_strength?: number;
+  };
+};
+export type StabilityService = keyof StabilityParams;
+
+export type StabilityResult = {
+  /** Base64 image data in `outputFormat`. */
+  image: string;
+  seed: number;
+  outputFormat: StabilityOutputFormat;
+};
+
+/** One setting a control can take from words, as `app.cloud.understand` reads it. */
+export type TextSetting =
+  | { name: string; type: 'number'; description: string; min: number; max: number }
+  | { name: string; type: 'color' | 'colors' | 'point' | 'text' | 'texts'; description: string }
+  | { name: string; type: 'choice'; description: string; options: string[] };
+
+/**
+ * What was read from the words: each setting the person mentioned, by name, in the form it asks for. A `number` is inside its range, a
+ * `color` is `"#rrggbb"`, `colors` is a list of those, a `point` is `[x, y]` from 0 to 1 with `[0, 0]` the top left, a `choice` is one of its
+ * options. A setting the person did not mention is not there.
+ */
+export type ReadSettings = Record<string, number | string | string[] | [number, number]>;
+
+/**
+ * An edit made from words: a slider set to a value; some places of a slider that holds several values (`set`, by place), the others kept as
+ * they are; actions applied in order; or a tool run with the answers its `ask` dialog would have collected, by field name.
+ */
+export type TextEdit =
+  | { slider: string; value: number | number[] }
+  | { slider: string; set: Record<number, number> }
+  | { actions: string[] }
+  | { tool: string; answers: Record<string, string | number> };
+
+/**
+ * How a control takes its settings from what a person typed ("red lipstick" sets the Lipstick color): the `settings` the server reads out of
+ * the words, and the `edit` that what was read becomes, or `undefined` when it says nothing the control can use. `current` is what a slider
+ * holds now. The examples a person might type to find the control are in the plugin's `plugin.yml`.
+ */
+export type FromText = {
+  settings: TextSetting[];
+  edit: (read: ReadSettings, current: (sliderKey: string) => number | number[] | undefined) => TextEdit | undefined;
+};
+
+/**
+ * A `FromText` for one amount of a slider: "a lot more tan", "smooth my skin a little". The amount is read in percent and put on the
+ * slider's range; a `signed` slider goes both ways from nothing, its percent from -100 to 100. `at` is the place in a slider that holds
+ * several values; `whole` rounds to a whole number.
+ */
+export declare function amountFromText(options: {
+  slider: string;
+  description: string;
+  min: number;
+  max: number;
+  signed?: boolean;
+  at?: number;
+  whole?: boolean;
+}): FromText;
+
+/**
+ * A `FromText` for the color of a slider set with swatches: "red lipstick". `values` is the same one the control gives `swatchesOf`, so the
+ * color read is laid on the sliders as a swatch of that color would be.
+ */
+export declare function colorFromText(options: {
+  slider: string;
+  description: string;
+  values: (hue: number, saturation: number, brightness: number, label: string) => (number | undefined)[];
+}): FromText;
+
+/** A control a person can find by typing (`app.controls.findable`): its key, the name they see, how they might ask for it, and the settings it takes from words, if any. */
+export type FindableControl = { key: string; label: string; examples: string[]; settings?: TextSetting[]; cloud?: boolean };
+
+/** What an assistant answers for a request: the controls that match best (best first, at most a few), and the one it changed, if any. */
+export type AssistantAnswer = {
+  matches: { key: string; label: string; score: number }[];
+  applied: string | null;
+  /** No tool does what was asked (making someone older, answering a question): nothing was changed, and `matches` are only suggestions. */
+  unsupported?: boolean;
+};
+
+/**
+ * What a script with the `assistant` capability exports as its default: it takes what a person typed ("make the image brighter by 20%"),
+ * finds the control they mean, sets it when it can read how, and answers with what it did. The app's request box calls it.
+ */
+export type AssistantScript = (text: string) => Promise<AssistantAnswer>;
+
+// #endregion
+
 export type AppModel = {
   id: string;
   title: string;
@@ -374,6 +537,54 @@ export declare const app: {
   };
   /** Show temporary messages associated with plugin tools. */
   tools: { setMessage(key: string, message: string | null): void };
+  /** Small dialogs the app shows for a plugin and answers with what the person chose; `null` when they cancel. */
+  dialogs: {
+    /** Asks for a line of text (`title` is the question) and answers with what was typed, trimmed and never empty. */
+    text(options: { title: string; placeholder?: string; button?: string; value?: string }): Promise<string | null>;
+    /** Offers a few `choices` and answers with the place of the one tapped. */
+    choose(options: { title: string; message?: string; choices: string[] }): Promise<number | null>;
+  };
+  /** Every control of the editor, the app's own and every plugin's, to find one from what a person typed and set it. */
+  controls: {
+    /** The controls a person can find by typing, the ones that list examples. */
+    findable(): FindableControl[];
+    /**
+     * Makes the edit `read` describes on the control `key` (the control says how, with its `fromText`) and shows the control, as if the person
+     * had set it: one step to undo. A tool runs with the answers read for its dialog, and this waits until it is done. False when there is
+     * no such control, it takes nothing from words, or `read` says nothing it can use.
+     */
+    apply(key: string, read: ReadSettings): Promise<boolean>;
+    /** Shows the control `key` in the editor without changing it. False when there is no such control. */
+    open(key: string): boolean;
+  };
+  /**
+   * AI that runs on the server, through the Alakazam API (which holds the cloud access, so no key ships in the app or a plugin). Each call is
+   * a network request: it needs a connection, can take seconds, and fails with a message for a person when the server cannot be reached or
+   * gives nothing back. Pictures go as base64 text (`writeBase64Async`) and come back the same way (`Image.readBase64Async`).
+   */
+  cloud: {
+    /**
+     * Runs one Stability AI image service (Inpaint, Erase, Search and Replace, Remove Background, Style Transfer, ...) with the parameters
+     * that service takes, and gives the picture it made. Each costs money per picture. Fails when the service makes no picture (its content
+     * filter blocked it, say).
+     */
+    stability<S extends StabilityService>(service: S, params: StabilityParams[S], signal?: AbortSignal): Promise<StabilityResult>;
+    /**
+     * Reads the settings of one control out of what a person typed, with a small text model: "make the image brighter by 20%" read for a
+     * Brightness control with an `amount` setting gives `{ amount: 20 }`. Only the settings the person mentioned come back, each checked to
+     * be the form it asks for. Cheap (a small fraction of a cent).
+     *
+     * - `text`: What the person typed.
+     * - `control`: The name of the control as a person sees it, and the settings it takes.
+     * - `options.careful`: Read with a larger model, for a choice that needs judgement more than reading (which tool does this, or none).
+     *   Still a fraction of a cent.
+     */
+    understand(
+      text: string,
+      control: { label: string; settings: readonly TextSetting[] },
+      options?: { careful?: boolean; signal?: AbortSignal },
+    ): Promise<ReadSettings>;
+  };
 };
 /** Detect facial regions in an image when analysis is available. */
 export declare function faceMasks(photo: ImageLike): Promise<Record<string, MaskLike> | undefined>;
@@ -465,6 +676,8 @@ export type Painting = {
 /** Configuration for a slider control, including its tool, preload, and optional painted layer. */
 export type SliderControl<T = unknown> = {
   kind: 'slider';
+  /** How the control is set from what a person typed (`amountFromText`, `colorFromText`, or its own). */
+  fromText?: FromText;
   display?: 'all' | 'tabulated';
   pillFormat?: PerSlider<PillFormat>;
   valueText?: PerSlider<(value: number) => string | undefined>;
@@ -503,6 +716,8 @@ export type SliderControl<T = unknown> = {
 };
 export type ActionControl = {
   kind: 'action';
+  /** How the control is set from what a person typed. An action without one is applied as it is when asked for. */
+  fromText?: FromText;
   key: string;
   label: string;
   group?: string;
@@ -563,8 +778,19 @@ export type ToolControl<T = unknown> = {
   area?: AreaPanel;
   /** What the `photo` panel shows for this tool (see `PhotoPanel`). */
   photo?: PhotoPanel;
-  /** The panel's action. The `area` and `photo` panels pass the answers to their `ask`, by name (an empty object when they ask nothing). */
+  /**
+   * The panel's action. The `area` and `photo` panels pass the answers to their `ask`, by name (an empty object when they ask nothing).
+   * Return the work's promise (`return edit(...)`), not `void`: the assistant runs steps one after another and waits for it, so a second
+   * step does not start from the photo before the first was done.
+   */
   onApply?: (value?: unknown) => unknown;
+  /** True for a tool that sends the photo to a cloud service that costs money (Stability AI). The assistant prefers a tool on the device. */
+  cloud?: boolean;
+  /**
+   * How the tool is set from what a person typed. A `photo` tool whose `ask` has fields gets one on its own (each field read from the words,
+   * then `{ tool, answers }`), so most tools need none.
+   */
+  fromText?: FromText;
   tool?(photo: ImageLike, value: T[], context: ToolContext): ImageLike | void;
   thumb?(photo: ImageLike, context: ToolContext): ImageLike | void;
 };
@@ -573,6 +799,8 @@ export type GroupControl = { kind: 'group'; key: string; label: string; controls
 /** A control that combines multiple child controls into a shared tool operation. */
 export type MixedControl = {
   kind: 'mixed';
+  /** How the control is set from what a person typed. */
+  fromText?: FromText;
   key: string;
   label: string;
   controls: EditControl[];

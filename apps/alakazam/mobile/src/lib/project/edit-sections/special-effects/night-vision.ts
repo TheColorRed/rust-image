@@ -1,11 +1,13 @@
 import { NIGHT_VISION_DEFAULTS, nightVision } from '@/src/effects/night-vision';
 import { SliderControl } from '@/src/lib/project/edit-sections';
+import { amountFromText } from '@/src/lib/project/edit-sections/from-text';
 
 export const nightVisionControl = {
   kind: 'slider',
   key: 'action-night-vision',
   label: 'Night Vision',
   examples: ['night vision', 'green night vision goggles', 'military night camera', 'green glowing night look'],
+  fromText: amountFromText({ slider: 'action-night-vision', description: 'how strong the effect is', min: 0, max: 1, at: 0 }),
   sliderLabel: ['Strength', 'Grain', 'Brightness', 'Midtones', 'Vignette', 'Barrel', 'Scanlines'],
   display: 'tabulated',
   pillFormat: ['percent', 'percent', 'plain', 'plain', 'percent', 'signed', 'percent'],

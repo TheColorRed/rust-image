@@ -1,6 +1,7 @@
 import { sharpen as sharpenFilter } from '@abra/core/filters';
 import { owning } from '@/src/lib/native/native-handles';
 import { EditSection, SliderControl } from '@/src/lib/project/edit-sections';
+import { amountFromText } from '@/src/lib/project/edit-sections/from-text';
 
 /** The slider goes from 0 to 100; the filter's amount is a hundredth of it, so 25 is the filter's own default. */
 export const sharpen: EditSection = {
@@ -13,6 +14,7 @@ export const sharpen: EditSection = {
       key: 'action-sharpen',
       label: 'Sharpen',
       examples: ['sharpen', 'the photo is blurry, make it sharper', 'more detail', 'crisper edges'],
+      fromText: amountFromText({ slider: 'action-sharpen', description: 'how much sharper', min: 0, max: 100 }),
       min: 0,
       max: 100,
       step: 1,

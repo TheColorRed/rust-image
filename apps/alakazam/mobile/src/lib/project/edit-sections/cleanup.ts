@@ -1,5 +1,6 @@
 import { despeckle, median } from '@abra/core/filters';
 import { EditSection, SliderControl } from "@/src/lib/project/edit-sections";
+import { amountFromText } from '@/src/lib/project/edit-sections/from-text';
 
 export const cleanup: EditSection = {
   key: 'section-cleanup',
@@ -10,6 +11,7 @@ export const cleanup: EditSection = {
       key: 'action-median',
       label: 'Smooth Noise',
       examples: ['remove noise', 'the photo is grainy', 'smooth out grain', 'reduce noise from low light'],
+      fromText: amountFromText({ slider: 'action-median', description: 'how much grain or noise to smooth away', min: 0, max: 8, whole: true }),
       min: 0,
       max: 8,
       step: 1,

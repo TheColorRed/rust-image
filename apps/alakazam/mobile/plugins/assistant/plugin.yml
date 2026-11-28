@@ -1,0 +1,29 @@
+$schema: https://alakazam-image-editor.s3.us-east-1.amazonaws.com/plugins/plugin.schema.json
+id: alakazam.assistant
+name: Assistant
+version: 1.1.0
+description: Type what you want, like "make it brighter" or "a gradient from red to blue", and the right tool opens, already set.
+
+# The text model that finds the tool a person means.
+dependencies:
+  - id: alakazam.bge-small-en
+
+contributes:
+  scripts:
+    - id: assistant
+      title: Assistant
+      description: Finds the tool that does what a person typed and sets it.
+      capabilities: [assistant]
+      entry: assistant.js
+  buttons:
+    - id: ask
+      place: editor-toolbar
+      label: Ask
+      icon: sparkles
+      entry: ask.js
+
+files:
+  - path: assistant.js
+    sha256: 97525330483160ba901a3cdd073cbb1e3c7856a17c4c4ab4af34b30305ecaa71
+  - path: ask.js
+    sha256: a7092ac2081206a84c994840799d8144a7074ffc9a46b78bca271f9700018390

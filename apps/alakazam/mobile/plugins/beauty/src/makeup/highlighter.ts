@@ -1,5 +1,6 @@
 import { BlendMode } from '@abra/core/blend';
 import {
+  amountFromText,
   toolKey,
   type EditControl,
 } from '@alakazam/sdk';
@@ -23,6 +24,7 @@ export default function (): EditControl {
     // towards the nose.
     defaultValue: [0, 1, 0, 0.2, 1],
     picker: ['glow', undefined, undefined, undefined, undefined],
+    fromText: amountFromText({ slider: toolKey('slider-highlighter'), description: 'how strong the glow is', min: 0, max: 1, at: 3 }),
     // Tints people ask for by name, each a place on the bar (the bar has a stop for each, evenly spaced).
     swatches: [
       { label: 'Pearl', color: 'rgb(255,250,245)', values: [0, undefined, undefined, undefined, undefined] },

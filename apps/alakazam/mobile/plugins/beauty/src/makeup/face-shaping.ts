@@ -1,5 +1,5 @@
 import { BlendMode } from '@abra/core/blend';
-import { toolKey, type EditControl } from '@alakazam/sdk';
+import { amountFromText, toolKey, type EditControl } from '@alakazam/sdk';
 import { MAKEUP_MODELS, makeupMasks } from './makeup-models';
 import { applySculpt } from './sculpt';
 
@@ -20,6 +20,13 @@ export default function (): EditControl {
           // Opening the control adds a soft shade under the cheekbones and beside the nose at once.
           defaultValue: [0.5, 1.5, 0, 0.2, 1],
           picker: ['shade', undefined, undefined, undefined, undefined],
+          fromText: amountFromText({
+            slider: toolKey('slider-contour'),
+            description: 'how strong the contour shadows are',
+            min: 0,
+            max: 1,
+            at: 3,
+          }),
           // The AI finds the face once, when the control opens; dragging only changes how it looks.
           preload: makeupMasks,
           layer: {

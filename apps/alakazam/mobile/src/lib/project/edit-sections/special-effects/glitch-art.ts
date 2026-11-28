@@ -1,11 +1,13 @@
 import { glitchArt } from '@/src/effects/glitch-art';
 import { SliderControl } from '@/src/lib/project/edit-sections';
+import { amountFromText } from '@/src/lib/project/edit-sections/from-text';
 
 export const glitchArtControl = {
   kind: 'slider',
   key: 'action-glitch-art',
   label: 'Glitch Art',
   examples: ['glitch', 'make it look broken like a glitchy screen', 'digital distortion', 'VHS glitch'],
+  fromText: amountFromText({ slider: 'action-glitch-art', description: 'how strong the effect is', min: 0, max: 1, at: 0 }),
   sliderLabel: ['Strength', 'Horizontal', 'Vertical'],
   display: 'tabulated',
   min: [0, -20, -20],

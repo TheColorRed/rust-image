@@ -1,11 +1,13 @@
 import { fadedFilm } from '@/src/effects/faded-film';
 import { SliderControl } from '@/src/lib/project/edit-sections';
+import { amountFromText } from '@/src/lib/project/edit-sections/from-text';
 
 export const fadedFilmControl = {
   kind: 'slider',
   key: 'action-faded-film',
   label: 'Faded Film',
   examples: ['faded film', 'old film look', 'like a disposable camera', 'expired film'],
+  fromText: amountFromText({ slider: 'action-faded-film', description: 'how strong the effect is', min: 0, max: 1, at: 0 }),
   display: 'tabulated',
   sliderLabel: ['Strength', 'Warmth', 'Fade'],
   pillFormat: ['percent', 'signed', 'percent'],

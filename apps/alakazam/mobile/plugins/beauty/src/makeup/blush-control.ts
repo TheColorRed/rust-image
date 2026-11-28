@@ -1,8 +1,18 @@
 import { BlendMode } from '@abra/core/blend';
-import { swatchesOf, toolKey, type EditControl } from '@alakazam/sdk';
+import { colorFromText, swatchesOf, toolKey, type EditControl } from '@alakazam/sdk';
 import { MAKEUP_MODELS, makeupMasks } from './makeup-models';
 import { faceColors } from './face-colors';
 import { applyBlush } from './blush';
+
+/** How a color is laid on the sliders: its hue, and how vivid and how bright (Size, Strength and Softness are kept). */
+const colorValues = (hue: number, saturation: number, brightness: number) => [
+  hue,
+  undefined,
+  undefined,
+  undefined,
+  saturation,
+  brightness,
+];
 
 export default function (): EditControl {
   return {
@@ -21,14 +31,8 @@ export default function (): EditControl {
           // Opening the control puts a soft pink on the cheeks at once, so there is something to change.
           defaultValue: [1 - 350 / 360, 2, 0.4, 1, 0.8, 0.8],
           picker: ['hue', undefined, undefined, undefined, undefined, undefined],
-          swatches: swatchesOf(faceColors, (hue, saturation, brightness) => [
-            hue,
-            undefined,
-            undefined,
-            undefined,
-            saturation,
-            brightness,
-          ]),
+          swatches: swatchesOf(faceColors, colorValues),
+          fromText: colorFromText({ slider: toolKey('slider-blush'), description: 'the color of the blush', values: colorValues }),
           // The AI finds the face once, when the control opens; dragging only changes how the blush looks.
           preload: makeupMasks,
           layer: {

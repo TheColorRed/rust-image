@@ -130,6 +130,7 @@ fn install(p_manifest_url: &str, p_manifest_sha256: &str, p_listener: &dyn Downl
       .flat_map(|model| [&model.model, &model.manifest])
       .chain(manifest.scripts.iter().map(|script| &script.entry))
       .chain(manifest.workspaces.iter().map(|workspace| &workspace.entry))
+      .chain(manifest.buttons.iter().map(|button| &button.entry))
       .chain(manifest.controls.iter().map(|control| &control.entry))
       .chain(manifest.store.screenshots.iter());
     for file in named {
@@ -201,6 +202,7 @@ fn install_archive(
     .flat_map(|model| [&model.model, &model.manifest])
     .chain(manifest.scripts.iter().map(|script| &script.entry))
     .chain(manifest.workspaces.iter().map(|workspace| &workspace.entry))
+    .chain(manifest.buttons.iter().map(|button| &button.entry))
     .chain(manifest.controls.iter().map(|control| &control.entry))
       .chain(manifest.store.screenshots.iter());
   for file in named {

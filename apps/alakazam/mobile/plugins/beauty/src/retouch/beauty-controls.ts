@@ -8,10 +8,20 @@ import { TransformAlgorithm } from '@abra/core/mask';
 import { transform } from '@abra/core/transform';
 import { RemoverShape, ShapePosition, Units, remover } from '@abra/core/tools';
 import type { EditControl } from '@alakazam/sdk';
-import { app, owning, paintSheet, release, swatchesOf, type Painting, type ToolContext } from '@alakazam/sdk';
+import {
+  amountFromText,
+  app,
+  colorFromText,
+  owning,
+  paintSheet,
+  release,
+  swatchesOf,
+  type Painting,
+  type ToolContext,
+} from '@alakazam/sdk';
 import { applyHairColor, HAIR_MIDDLE, HAIR_REACH } from '../hair/hair-color';
 import { hairMasks } from '../hair/hair-masks';
-import { makeupMasks, skinWithMouthEased } from '../skin/skin-masks';
+import { makeupMasks, REPLACE_PARTS, skinWithPartsEased, TINT_PARTS } from '../skin/skin-masks';
 import { applyTeethWhitening } from './teeth';
 import { applyRedEyeToEditor } from './red-eye-fix';
 
@@ -35,13 +45,13 @@ const hairColors = [
 ];
 
 /**
- * Where Lighten / Darken goes for a hair color (-1 to 1): the color's own brightness (HSV value), since the middle color of the hair is
- * the swatch's color. The slider's scale is the one `applyHairColor` reads.
+ * Where Lighten / Darken goes for a hair color (-1 to 1): the color's own brightness (HSV value, 0 to 1), since the middle color of the
+ * hair is the swatch's color. The slider's scale is the one `applyHairColor` reads.
  */
-const hairLightness = (color: string) => {
-  const [r, g, b] = [1, 3, 5].map(at => parseInt(color.slice(at, at + 2), 16));
-  return Math.max(-1, Math.min(1, (Math.max(r, g, b) / 255 - HAIR_MIDDLE) / HAIR_REACH));
-};
+const hairLightness = (brightness: number) => Math.max(-1, Math.min(1, (brightness - HAIR_MIDDLE) / HAIR_REACH));
+
+/** How a hair color is laid on the sliders: its hue, full strength, how vivid, and how light the hair comes out. Swatches and words use it. */
+const hairValues = (hue: number, saturation: number, brightness: number) => [hue, 1, saturation, hairLightness(brightness)];
 
 /**
  * How Even Out finds the skin's overall color. The color of the skin changes slowly, so it is worked out on a copy of the skin no
@@ -64,6 +74,8 @@ const TAN_STOPS = [
   [101, 67, 33],
   [0, 0, 0],
 ];
+/** The deepest natural tan on the scale: past it the colors are for darker skin than a tan gives. Words like "a deep tan" go up to here. */
+const TAN_DEEPEST = 0.45;
 const tanColorAt = (position: number) => {
   const at = Math.max(0, Math.min(1, position)) * (TAN_STOPS.length - 1);
   const low = Math.floor(at);
@@ -107,6 +119,7 @@ export const beauty: { key: string; label: string; controls: EditControl[] } = {
           step: [0.1, 1],
           defaultValue: [0, 0],
           applyOnSelect: false,
+          fromText: amountFromText({ slider: SKIN_EVEN_OUT_KEY, description: 'how much to even out the skin color', min: 0, max: 1, at: 0 }),
           preload: makeupMasks,
           // A layer in the skin group, under the tan: the skin blurred into one smooth color, given back the photo's own light and shade
           // (see `paint`), so patches, tan lines and a face that does not match the neck fade while every pore stays.
@@ -120,7 +133,7 @@ export const beauty: { key: string; label: string; controls: EditControl[] } = {
                 if (!found) return;
                 // This replaces the color of the skin, so the lips, the eyes and the eyebrows are taken out of it completely.
                 const mask = keep(
-                  skinWithMouthEased(keep(found), preloaded, keep, 1, ['lipstick|', 'mouth|', 'eye|', 'brow|']),
+                  skinWithPartsEased(keep(found), preloaded, keep, REPLACE_PARTS),
                 );
                 const bounds = mask.bounds(0);
                 if (!bounds) return;
@@ -181,9 +194,11 @@ export const beauty: { key: string; label: string; controls: EditControl[] } = {
           defaultValue: 0,
           applyOnSelect: false,
           picker: 'skin-tan',
+          // Words reach the deepest natural tan (`TAN_DEEPEST`), not the end of the scale, which runs on to black.
+          fromText: amountFromText({ slider: SKIN_TAN_KEY, description: 'how deep a tan, 100 being the deepest', min: 0, max: TAN_DEEPEST }),
           preload: makeupMasks,
           // A layer in the skin group: the color at this place on the tan scale, multiplied over the skin the editor found, except the
-          // lips and the mouth.
+          // eyes (the skin model counts them as skin), with the lips and the mouth at half (`TINT_PARTS`).
           layer: {
             group: 'skin',
             blend: BlendMode.Multiply,
@@ -192,7 +207,7 @@ export const beauty: { key: string; label: string; controls: EditControl[] } = {
               owning(keep => {
                 const found = skin?.();
                 if (!found) return;
-                paintSheet(sheet, [skinWithMouthEased(keep(found), preloaded, keep)], keep(tanColorAt(offset)));
+                paintSheet(sheet, [skinWithPartsEased(keep(found), preloaded, keep, TINT_PARTS)], keep(tanColorAt(offset)));
               }),
           },
         },
@@ -207,9 +222,16 @@ export const beauty: { key: string; label: string; controls: EditControl[] } = {
           step: 1,
           defaultValue: 0,
           applyOnSelect: false,
+          fromText: amountFromText({
+            slider: SKIN_TONE_KEY,
+            description: 'how much darker (positive) or lighter (negative) to make the skin',
+            min: -400,
+            max: 400,
+            signed: true,
+          }),
           preload: makeupMasks,
-          // A layer in the skin group: the part of the photo the skin reaches, lightened or darkened, shown only where the skin is
-          // (the lips and the mouth eased), so it replaces the photo there.
+          // A layer in the skin group: the part of the photo the skin reaches, lightened or darkened, shown only where the skin is (the
+          // eyes left out, the lips and the mouth eased: `TINT_PARTS`), so it replaces the photo there.
           layer: {
             group: 'skin',
             overEarlier: true,
@@ -219,7 +241,7 @@ export const beauty: { key: string; label: string; controls: EditControl[] } = {
               owning(keep => {
                 const found = skin?.();
                 if (!found) return;
-                const mask = keep(skinWithMouthEased(keep(found), preloaded, keep));
+                const mask = keep(skinWithPartsEased(keep(found), preloaded, keep, TINT_PARTS));
                 const bounds = mask.bounds(0);
                 if (!bounds) return;
                 const [x, y] = [Math.floor(bounds.x), Math.floor(bounds.y)];
@@ -252,6 +274,7 @@ export const beauty: { key: string; label: string; controls: EditControl[] } = {
           step: [0.1, 0.01],
           defaultValue: [0, 1],
           applyOnSelect: false,
+          fromText: amountFromText({ slider: SKIN_SMOOTH_KEY, description: 'how much to smooth the skin', min: 0, max: 1, at: 0 }),
           // A layer in the skin group: the part of the photo the skin reaches, smoothed, shown only where the skin is.
           layer: {
             group: 'skin',
@@ -307,6 +330,7 @@ export const beauty: { key: string; label: string; controls: EditControl[] } = {
       step: 0.01,
       defaultValue: 0,
       applyOnSelect: false,
+      fromText: amountFromText({ slider: TEETH_WHITENING_KEY, description: 'how much whiter to make the teeth', min: 0, max: 100, at: 0 }),
       // The AI finds the mouth once, when the control opens; the teeth themselves are found by their color.
       preload: makeupMasks,
       // A layer in the skin group: the part of the photo around the mouth with its color taken out and made lighter, shown only on the teeth.
@@ -358,16 +382,18 @@ export const beauty: { key: string; label: string; controls: EditControl[] } = {
           min: [0, 0, 0, -1],
           max: [1, 1, 1, 1],
           step: [0.01, 0.01, 0.01, 0.01],
-          // Opening the control gives the hair a natural chestnut at once, so there is something to change.
-          defaultValue: [1 - 22 / 360, 1, 0.65, hairLightness('#7A4A2B')],
+          // Opening the control gives the hair a natural chestnut (#7A4A2B, whose brightest channel is 0x7A) at once, so there is
+          // something to change.
+          defaultValue: [1 - 22 / 360, 1, 0.65, hairLightness(0x7a / 255)],
           picker: ['hue', undefined, undefined, undefined],
           // The natural colors; each also sets how light the hair comes out, from its own color.
-          swatches: swatchesOf(hairColors, (hue, saturation, _brightness, label) => [
-            hue,
-            1,
-            saturation,
-            hairLightness(hairColors.find(each => each.label === label)!.color),
-          ]),
+          swatches: swatchesOf(hairColors, hairValues),
+          // The model is told the natural colors by name, so "platinum blonde" is the warm platinum and not white.
+          fromText: colorFromText({
+            slider: HAIR_COLOR_KEY,
+            description: `the color to dye the hair; natural hair colors are ${hairColors.map(each => `${each.label} ${each.color}`).join(', ')}`,
+            values: hairValues,
+          }),
           // The AI finds the hair once, when the control opens; dragging only changes how it looks.
           preload: hairMasks,
           analysisGroup: 'hair',

@@ -38,6 +38,7 @@ impl Plugin {
       .flat_map(|model| [&model.model, &model.manifest])
       .chain(manifest.scripts.iter().map(|script| &script.entry))
       .chain(manifest.workspaces.iter().map(|workspace| &workspace.entry))
+      .chain(manifest.buttons.iter().map(|button| &button.entry))
       .chain(manifest.controls.iter().map(|control| &control.entry));
     for file in files {
       if !plugin.path(file).is_file() {

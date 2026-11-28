@@ -1,5 +1,6 @@
 import { BlendMode } from '@abra/core/blend';
 import {
+  colorFromText,
   swatchesOf,
   toolKey,
   type EditControl,
@@ -24,6 +25,7 @@ export default function (): EditControl {
     defaultValue: [0, 1.5, 0.8],
     picker: ['hue', undefined, undefined],
     swatches: swatchesOf(faceColors, hue => [hue]),
+    fromText: colorFromText({ slider: toolKey('slider-eyeliner'), description: 'the color of the eyeliner', values: hue => [hue] }),
     preload: makeupMasks,
     layer: {
       blend: BlendMode.Multiply,

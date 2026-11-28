@@ -1,0 +1,9 @@
+{
+  "name": "@alakazam/assistant-plugin",
+  "version": "1.0.0",
+  "private": true,
+  "devDependencies": {
+    "@abra/core": "1.0.0",
+    "@alakazam/sdk": "1.0.0"
+  }
+}

@@ -620,11 +620,10 @@ impl Listening {
 mod tests {
   use super::*;
 
-  /// A model of the library by its folder and file name, or nothing when the file is only a Git LFS pointer.
-  fn bundled(folder: &str, file: &str) -> Option<String> {
-    // A model is in its crate's `models` folder, or in a `plugins/<name>` folder when the file is given with the folder.
-    let sub = if file.contains('/') { "" } else { "models/" };
-    let path = format!("{}/../../ai/{folder}/{sub}{file}", env!("CARGO_MANIFEST_DIR"));
+  /// A model in the repository, by its path from the repository's root, or nothing when the file is only a Git LFS pointer. The models
+  /// the app ships are in their plugin folders (`apps/alakazam/mobile/plugins/<plugin>`); the library's other models are in their crates.
+  fn bundled(path: &str) -> Option<String> {
+    let path = format!("{}/../../../{path}", env!("CARGO_MANIFEST_DIR"));
     (std::fs::metadata(&path).map(|metadata| metadata.len()).unwrap_or(0) > 1_000_000).then_some(path)
   }
 
@@ -634,7 +633,7 @@ mod tests {
 
   #[test]
   fn the_body_parser_labels_regions_and_runs_on_a_part_of_a_picture() {
-    let Some(path) = bundled("body-segmentation", "selfie_multiclass_256x256.onnx") else {
+    let Some(path) = bundled("apps/alakazam/mobile/plugins/ai-skin-segmentation/selfie_multiclass_256x256.onnx") else {
       return;
     };
     let parser = BodyParser::load(path).expect("model should load");
@@ -664,7 +663,7 @@ mod tests {
 
   #[test]
   fn a_model_that_answers_with_a_picture_returns_it_through_the_bridge() {
-    let Some(path) = bundled("object-removal", "plugins/ai-migan-object-removal/migan_pipeline_v2.onnx") else {
+    let Some(path) = bundled("apps/alakazam/mobile/plugins/ai-migan-object-removal/migan_pipeline_v2.onnx") else {
       return;
     };
     let model = AiModel::load_native(path).expect("the manifest names a picture model");
@@ -681,13 +680,13 @@ mod tests {
   #[test]
   fn each_kind_of_model_returns_its_kind_through_the_bridge() {
     let cases = [
-      ("body-segmentation", "selfie_multiclass_256x256.onnx", AiOutputKind::Mask),
-      ("find-person", "yolo26n-seg.onnx", AiOutputKind::Instances),
-      ("face-parsing", "resnet18.onnx", AiOutputKind::Labels),
-      ("face-landmarks", "face_landmarks_detector.onnx", AiOutputKind::Landmarks),
+      ("apps/alakazam/mobile/plugins/ai-skin-segmentation/selfie_multiclass_256x256.onnx", AiOutputKind::Mask),
+      ("apps/alakazam/mobile/plugins/ai-person-detection/yolo26n-seg.onnx", AiOutputKind::Instances),
+      ("apps/alakazam/mobile/plugins/ai-face-parsing/resnet18.onnx", AiOutputKind::Labels),
+      ("apps/alakazam/mobile/plugins/ai-face-landmarks/face_landmarks_detector.onnx", AiOutputKind::Landmarks),
     ];
-    for (folder, file, kind) in cases {
-      let Some(path) = bundled(folder, file) else { continue };
+    for (folder, kind) in cases {
+      let Some(path) = bundled(folder) else { continue };
       let output = AiModel::load_native(path).unwrap().run_native(photo(64)).unwrap();
       assert_eq!(output.kind(), kind, "{folder}");
       match kind {
@@ -708,7 +707,7 @@ mod tests {
 
   #[test]
   fn a_text_model_gives_an_embedding_that_compares_through_the_bridge() {
-    let Some(path) = bundled("text-embedding", "plugins/ai-bge-small-en/bge_small_en_v1_5.onnx") else { return };
+    let Some(path) = bundled("apps/alakazam/mobile/plugins/ai-bge-small-en/bge_small_en_v1_5.onnx") else { return };
     let model = AiModel::load_native(path).unwrap();
     let embed = |text: &str| {
       let output = model.run_text_native(text).unwrap();
@@ -734,7 +733,7 @@ mod tests {
 
   #[test]
   fn a_listener_hears_progress_from_zero_to_one_through_the_bridge() {
-    let Some(path) = bundled("super-resolution", "MewZoom-V1-2X.onnx") else { return };
+    let Some(path) = bundled("packages/ai/super-resolution/models/MewZoom-V1-2X.onnx") else { return };
     let recorder = Arc::new(Recorder(Default::default()));
     let output = Arc::new(ImageModel::load_native(path).unwrap()).on(recorder.clone()).process_native(photo(64)).unwrap();
     assert_eq!(output.core().dimensions::<u32>(), (128, 128));
@@ -746,7 +745,7 @@ mod tests {
 
   #[test]
   fn an_ai_model_reports_its_stages_through_the_bridge() {
-    let Some(path) = bundled("body-segmentation", "selfie_multiclass_256x256.onnx") else { return };
+    let Some(path) = bundled("apps/alakazam/mobile/plugins/ai-skin-segmentation/selfie_multiclass_256x256.onnx") else { return };
     let recorder = Arc::new(Recorder(Default::default()));
     let model = Arc::new(AiModel::load_native(path).unwrap());
     let output = model.on(recorder.clone()).process(photo(64)).unwrap();
@@ -756,7 +755,7 @@ mod tests {
 
   #[test]
   fn a_model_reports_what_its_manifest_says() {
-    let Some(path) = bundled("face-parsing", "resnet18.onnx") else { return };
+    let Some(path) = bundled("apps/alakazam/mobile/plugins/ai-face-parsing/resnet18.onnx") else { return };
     let model = AiModel::load_native(path).unwrap();
     assert_eq!(model.name(), "bisenet-resnet18-face-parsing");
     assert_eq!(model.classes().len(), 19);

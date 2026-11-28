@@ -1,11 +1,13 @@
 import { bleachBypass } from '@/src/effects/bleach-bypass';
 import { SliderControl } from '@/src/lib/project/edit-sections';
+import { amountFromText } from '@/src/lib/project/edit-sections/from-text';
 
 export const bleachBypassControl = {
   kind: 'slider',
   key: 'action-bleach-bypass',
   label: 'Bleach Bypass',
   examples: ['bleach bypass', 'gritty desaturated movie look', 'harsh silver film look', 'war movie look'],
+  fromText: amountFromText({ slider: 'action-bleach-bypass', description: 'how strong the effect is', min: 0, max: 1 }),
   min: 0,
   max: 1,
   step: 0.01,

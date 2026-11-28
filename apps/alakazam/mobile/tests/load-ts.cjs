@@ -41,4 +41,44 @@ function loadTs(file, modules, globals = {}) {
   return loaded.exports;
 }
 
-module.exports = { loadTs, quietLog };
+/** Stands in for anything the sections import that is not a section: it can be called, built, read and turned into text, and does nothing. */
+const anything = new Proxy(function () {}, {
+  get: (_, key) => (key === Symbol.toPrimitive ? () => '' : key === 'then' ? undefined : anything),
+  apply: () => anything,
+  construct: () => anything,
+});
+
+/**
+ * Loads the app's edit sections as they are, with every control and its examples: the files of `src/lib/project/edit-sections` are their
+ * real code, and so are `REAL`, the plain data and arithmetic that the controls' `fromText` reads (the crop shapes, the title bars' words).
+ * Everything else they import is a stand-in, because only the controls are read, never run.
+ */
+const REAL = ['@/src/lib/project/edit-sections', '@/src/lib/tools/crop', '@/src/effects/stripe-overlay', '@/src/lib/utils/clamp'];
+
+function editSections() {
+  const loaded = new Map();
+  const load = specifier => {
+    const file = path.join(__dirname, '..', 'src', specifier.replace(/^@\/src\//, ''));
+    const filename = fs.existsSync(`${file}.ts`) ? `${file}.ts` : path.join(file, 'index.ts');
+    if (loaded.has(filename)) return loaded.get(filename).exports;
+    const module = { exports: {} };
+    loaded.set(filename, module);
+    const { code } = babel.transformSync(fs.readFileSync(filename, 'utf8'), {
+      filename,
+      babelrc: false,
+      configFile: false,
+      presets: ['module:@react-native/babel-preset'],
+    });
+    vm.runInThisContext(`(function (module, exports, require) {${code}\n})`)(module, module.exports, imported =>
+      imported.startsWith('@babel/runtime/helpers/')
+        ? require(imported)
+        : REAL.some(real => imported.startsWith(real))
+          ? load(imported)
+          : anything,
+    );
+    return module.exports;
+  };
+  return load('@/src/lib/project/edit-sections').EDIT_SECTIONS;
+}
+
+module.exports = { loadTs, quietLog, editSections, anything };

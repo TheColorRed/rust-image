@@ -1,5 +1,6 @@
 import { BlendMode } from '@abra/core/blend';
 import {
+  colorFromText,
   swatchesOf,
   toolKey,
   type EditControl,
@@ -7,6 +8,9 @@ import {
 import { applyEyeMakeup } from './eye-makeup';
 import { faceColors } from './face-colors';
 import { MAKEUP_MODELS, makeupMasks } from './makeup-models';
+
+/** How a color is laid on the sliders: its hue, and how vivid and how bright (Size and Strength are kept). */
+const colorValues = (hue: number, saturation: number, brightness: number) => [hue, undefined, undefined, saturation, brightness];
 
 export default function (): EditControl {
   return {
@@ -23,7 +27,8 @@ export default function (): EditControl {
     step: [0.01, 0.01, 0.01, 0.01, 0.01],
     defaultValue: [1 - 38 / 360, 1, 0.8, 0.8, 0.8],
     picker: ['hue', undefined, undefined, undefined, undefined],
-    swatches: swatchesOf(faceColors, (hue, saturation, brightness) => [hue, undefined, saturation, brightness]),
+    swatches: swatchesOf(faceColors, colorValues),
+    fromText: colorFromText({ slider: toolKey('slider-brow-bone'), description: 'the color of the brow highlight', values: colorValues }),
     preload: makeupMasks,
     layer: {
       blend: BlendMode.SoftLight,

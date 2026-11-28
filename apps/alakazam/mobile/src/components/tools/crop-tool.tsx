@@ -40,7 +40,7 @@ import {
 } from '@/src/lib/tools/crop';
 import { commitCrop } from '@/src/lib/editor/editor-history';
 import { flushFullReplay } from '@/src/lib/editor/editor-replay';
-import { cropApplyRequested$ } from '@/src/state/commands';
+import { cropApplyRequested$, cropShapeRequested$ } from '@/src/state/commands';
 import { cropAspect, cropAspect$, cropFrame, cropFrame$, cropHandleGrabbed } from '@/src/state/crop';
 import { focusedControlKey, isCropToolFocused$ } from '@/src/state/edits';
 import {
@@ -628,6 +628,16 @@ export function CropToolController() {
           previewRotation.value.setValue(0);
         }
         turnAtOpen = null;
+        focusedControlKey.next(null);
+      }),
+
+      // A shape asked for in words is cut at once, as Apply would cut it, from the middle of the photo; the tool then closes.
+      cropShapeRequested$.subscribe(aspect => {
+        flushFullReplay();
+        const photo = photoSize();
+        if (!currentImage.value || !photo || sessionPhase.value.kind !== 'ready') return;
+        const rect = fitCropToAspect(FULL_CROP, aspectRatio(aspect, photo), photo);
+        if (!isFullCrop(rect)) commitCrop(rect);
         focusedControlKey.next(null);
       }),
     ];

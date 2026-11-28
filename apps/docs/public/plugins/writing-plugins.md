@@ -6,7 +6,7 @@ outline: deep
 
 # Writing a plugin
 
-A plugin is a folder described by `plugin.yml`. Its `id` is its identity; its source folder name can be different. For the Alakazam app, TypeScript plugin sources live in `apps/alakazam/mobile/plugins/<folder>`. The build bundles their source into the files the app downloads. AI model plugins live under `packages/ai/<crate>/plugins/<folder>`.
+A plugin is a folder described by `plugin.yml`. Its `id` is its identity; its source folder name can be different. For the Alakazam app, every plugin lives in `apps/alakazam/mobile/plugins/<folder>`, the ones with TypeScript and the ones that add AI models alike. The build bundles a plugin's source into the files the app downloads. An AI model plugin keeps its model files in its own folder, beside its `plugin.yml`, and its folder starts with `ai-`.
 
 ```text
 apps/alakazam/mobile/plugins/my-control/
@@ -15,10 +15,11 @@ apps/alakazam/mobile/plugins/my-control/
   src/
     control.ts
 
-packages/ai/<crate>/plugins/ai-example/
+apps/alakazam/mobile/plugins/ai-example/
   plugin.yml
   example.onnx
   example.yml
+  SOURCE.md        # where the model came from and its license, for developers (not shipped)
 ```
 
 An installed plugin has its manifest and downloaded files together in the app's plugins folder:
@@ -411,6 +412,8 @@ contributes:
 - **The path** is the control's name, which is what people see, and so the script does not need to say it. A path with more names puts the control in groups under the root.
 - **The order** is the order written here.
 - **The script** is TypeScript in `src/` named like its entry (`src/lipstick.ts` builds to `lipstick.js`). Its default export is a function that returns the control, in the same shape the app's own controls use. It can import the Abra library (`@abra/core/...`), `@alakazam/sdk` (what the app offers plugins: the face masks, the layer painter and a few helpers), and other files of the plugin by relative path, which are built into the same file.
+- **Examples** (`examples:` under an item) are ways a person might ask for the control in their own words ("red lipstick", "put lipstick on her"), so the assistant can find it from what they type. Write each idea once, in plain words, some as whole sentences.
+- **Settings from words.** A control can set itself from what was typed with `fromText` in its script. `amountFromText` (from `@alakazam/sdk`) reads an amount ("a deep tan" puts Tan near its top), and `colorFromText` reads a color and lays it on the sliders the same way the control's swatches do ("red lipstick"). A control can also write its own: the `settings` to read from the words, and an `edit` that turns what was read into a slider value. A `photo` tool with an `ask` dialog needs none, because each field of the dialog is read from the words.
 - **Types** in app-owned plugins are checked with the app's plugin config. The public npm builder does not require the Alakazam app source: it transpiles TypeScript and leaves documented runtime imports external. Plugin authors can add their own type-checking setup if they want one.
 
 ## Build and package

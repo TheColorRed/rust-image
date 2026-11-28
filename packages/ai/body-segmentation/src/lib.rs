@@ -2,19 +2,17 @@
 //!
 //! The model predicts per-pixel probabilities for background, hair, body skin,
 //! face skin, clothes, and accessories. [`BodySegmentation`] combines the two
-//! skin classes into an Abra [`Mask`]. It is [`AiModel`] with the model's manifest built in, so a caller only needs
-//! the `.onnx` file; the manifest says how the model is fed and read.
+//! skin classes into an Abra [`Mask`]. It is [`AiModel`]: the model's manifest is the `.yml` beside the `.onnx` (the app ships both in its
+//! `ai-skin-segmentation` plugin), and it says how the model is fed and read.
 //!
-//! [`BodyParser`] reads the same model another way: it labels every pixel as one of the six, and the [`BodySegments`] it gives has a
-//! mask for any [`BodyRegion`], so the hair, the clothes or the accessories can be picked out as well as the skin.
+//! [`BodyParser`] reads the same model and manifest another way, as a `label-map`: it labels every pixel as one of the six, and the
+//! [`BodySegments`] it gives has a mask for any [`BodyRegion`], so the hair, the clothes or the accessories can be picked out as well as
+//! the skin.
 
-use abra_ai_core::{AiError, AiModel, AiOutput, ImageAi, LabelMap, Placeable, ReportsProgress};
+use abra_ai_core::{AiError, AiModel, AiOutput, ImageAi, LabelMap, Manifest, Placeable, ReportsProgress};
 use abra_core::Image;
 pub use mask::Mask;
 use std::path::Path;
-
-const MANIFEST: &str = include_str!("../models/selfie_multiclass_256x256.yml");
-const REGIONS_MANIFEST: &str = include_str!("../models/selfie_multiclass_256x256_regions.yml");
 
 /// The regions the selfie model tells apart.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -94,12 +92,14 @@ pub mod prelude {
 impl ImageAi for BodyParser {
   type Output = BodySegments;
 
-  /// Loads a MediaPipe Selfie Multiclass ONNX model from `p_model_path`.
+  /// Loads a MediaPipe Selfie Multiclass ONNX model from `p_model_path`, with its manifest beside it (the `.yml` of the same name), read
+  /// as a label for every pixel.
   ///
   /// The caller decides where the model lives. It must have this model's input and output layout.
   fn load(p_model_path: impl AsRef<Path>) -> Result<Self, AiError> {
+    let manifest = Manifest::load(p_model_path.as_ref())?.with_decoder("label-map");
     Ok(Self {
-      model: AiModel::load_with_manifest(p_model_path, REGIONS_MANIFEST)?,
+      model: AiModel::from_manifest(p_model_path, manifest)?,
     })
   }
 
@@ -124,12 +124,12 @@ impl ReportsProgress for BodyParser {
 impl ImageAi for BodySegmentation {
   type Output = Mask;
 
-  /// Loads a MediaPipe Selfie Multiclass ONNX model from `p_model_path`.
+  /// Loads a MediaPipe Selfie Multiclass ONNX model from `p_model_path`, with its manifest beside it (the `.yml` of the same name).
   ///
   /// The caller decides where the model lives. It must have this model's input and output layout.
   fn load(p_model_path: impl AsRef<Path>) -> Result<Self, AiError> {
     Ok(Self {
-      model: AiModel::load_with_manifest(p_model_path, MANIFEST)?,
+      model: AiModel::load(p_model_path)?,
     })
   }
 
@@ -156,21 +156,21 @@ impl ReportsProgress for BodySegmentation {
 mod tests {
   use super::*;
 
+  /// The model the app ships, in its plugin folder, with its manifest beside it.
+  const MODEL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../apps/alakazam/mobile/plugins/ai-skin-segmentation/selfie_multiclass_256x256.onnx");
+
   #[test]
-  fn the_built_in_manifest_describes_a_semantic_mask() {
-    let manifest = abra_ai_core::Manifest::parse(MANIFEST).unwrap();
+  fn the_shipped_manifest_is_a_semantic_mask_of_the_skin_and_reads_as_the_six_regions() {
+    let manifest = Manifest::load(MODEL).unwrap();
     assert_eq!(manifest.decoder(), Some("semantic-mask"));
     assert!(abra_ai_core::InputSpec::from_manifest(&manifest).is_ok());
     assert!(abra_ai_core::Decoder::from_manifest(&manifest).is_ok());
-  }
-
-  #[test]
-  fn the_regions_manifest_describes_a_label_map_of_the_six_regions() {
-    let manifest = abra_ai_core::Manifest::parse(REGIONS_MANIFEST).unwrap();
-    assert_eq!(manifest.decoder(), Some("label-map"));
+    assert_eq!(manifest.list("mask_classes"), Some(&[BodyRegion::BodySkin as u8 as f64, BodyRegion::FaceSkin as u8 as f64][..]), "the skin");
+    // The regions are the classes in the order `BodyRegion` numbers them.
     assert_eq!(manifest.classes().len(), 6);
-    assert!(abra_ai_core::InputSpec::from_manifest(&manifest).is_ok());
-    assert!(abra_ai_core::Decoder::from_manifest(&manifest).is_ok());
+    assert_eq!((manifest.classes()[BodyRegion::Hair as usize].as_str(), manifest.classes()[BodyRegion::Clothes as usize].as_str()), ("hair", "clothes"));
+    let regions = manifest.with_decoder("label-map");
+    assert!(abra_ai_core::Decoder::from_manifest(&regions).is_ok());
   }
 
   #[test]
@@ -210,7 +210,7 @@ mod tests {
 
   #[test]
   fn labels_every_pixel_and_works_on_a_part_of_a_picture() {
-    let model = concat!(env!("CARGO_MANIFEST_DIR"), "/models/selfie_multiclass_256x256.onnx");
+    let model = MODEL;
     // Without Git LFS the file is a small pointer, not a model.
     if std::fs::metadata(model).map(|metadata| metadata.len()).unwrap_or(0) < 1_000_000 {
       return;
@@ -229,7 +229,7 @@ mod tests {
 
   #[test]
   fn returns_a_mask_at_the_input_dimensions() {
-    let model = concat!(env!("CARGO_MANIFEST_DIR"), "/models/selfie_multiclass_256x256.onnx");
+    let model = MODEL;
     // Without Git LFS the file is a small pointer, not a model.
     if std::fs::metadata(model).map(|metadata| metadata.len()).unwrap_or(0) < 1_000_000 {
       return;

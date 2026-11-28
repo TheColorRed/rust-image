@@ -1,11 +1,13 @@
 import { chiaroscuro } from '@/src/effects/chiaroscuro';
 import { SliderControl } from '@/src/lib/project/edit-sections';
+import { amountFromText } from '@/src/lib/project/edit-sections/from-text';
 
 export const chiaroscuroControl = {
   kind: 'slider',
   key: 'action-chiaroscuro',
   label: 'Chiaroscuro',
   examples: ['chiaroscuro', 'strong light and shadow like a painting', 'dramatic Renaissance lighting', 'deep shadows with a spotlight'],
+  fromText: amountFromText({ slider: 'action-chiaroscuro', description: 'how strong the effect is', min: 0, max: 1, at: 0 }),
   sliderLabel: ['Strength', 'Color'],
   min: [0, 0],
   max: [1, 1],

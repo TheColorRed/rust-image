@@ -2,7 +2,7 @@ use abra::prelude::*;
 use abra_ai_core::{AiModel, AiOutput};
 use tools::atlas_with;
 
-const MODEL: &str = "packages/ai/depth/models/depth_anything_v2_small.onnx";
+const MODEL: &str = "apps/alakazam/mobile/plugins/ai-depth/depth_anything_v2_small.onnx";
 const FILES: [&str; 3] = ["assets/aletta-ocean.jpg", "assets/cat.png", "assets/architecture/central-chambers.jpg"];
 
 fn main() {

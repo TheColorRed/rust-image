@@ -1,6 +1,6 @@
 // The examples the app's controls list are enough for the shipped text model to find the control a person asks for. It checks every control a
 // person can find by typing as the app has them: the app's own (the real `EDIT_SECTIONS`, with the `examples` of each control) and the
-// plugins' (the `examples` in each `plugin.yml`), ranked by the app's own `rankControls`. The requests are worded differently from every
+// plugins' (the `examples` in each `plugin.yml`), ranked by the Assistant plugin's own `rankControls` (`plugins/assistant/src/rank.ts`). The requests are worded differently from every
 // example, so this checks meaning, not shared words. When one is missed, add an example that covers the idea, not a copy of the request.
 //
 // Some requests are close between two controls (Remove Objects and Remove Background both take things away), so a person is shown the best
@@ -12,61 +12,18 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 const { test } = require('node:test');
 const { parse } = require('yaml');
-const { loadTs } = require('./load-ts.cjs');
-const babel = require(
-  require.resolve('@babel/core', {
-    paths: [path.dirname(require.resolve('@react-native/babel-preset'))],
-  }),
-);
+const { editSections, loadTs } = require('./load-ts.cjs');
 
 const ROOT = path.join(__dirname, '..', '..', '..', '..');
-const MODEL = path.join(ROOT, 'packages/ai/text-embedding/plugins/ai-bge-small-en/bge_small_en_v1_5.onnx');
+const MODEL = path.join(__dirname, '..', 'plugins/ai-bge-small-en/bge_small_en_v1_5.onnx');
 const ADDON = path.join(ROOT, 'packages/node/alakazam/tmp/alakazam.node');
 
 /** How many controls a person is offered when the best ones score close together. */
 const SHOWN = 3;
 
 globalThis.__DEV__ = false;
-
-/** Stands in for anything the sections import that is not a section: it can be called, built, read and turned into text, and does nothing. */
-const anything = new Proxy(function () {}, {
-  get: (_, key) => (key === Symbol.toPrimitive ? () => '' : key === 'then' ? undefined : anything),
-  apply: () => anything,
-  construct: () => anything,
-});
-
-/**
- * Loads the app's edit sections as they are, with every control and its examples: the files of `src/lib/project/edit-sections` are their
- * real code, and everything else they import is a stand-in, because only the controls are read, never run.
- */
-const editSections = () => {
-  const loaded = new Map();
-  const load = specifier => {
-    const file = path.join(__dirname, '..', 'src', specifier.replace(/^@\/src\//, ''));
-    const filename = fs.existsSync(`${file}.ts`) ? `${file}.ts` : path.join(file, 'index.ts');
-    if (loaded.has(filename)) return loaded.get(filename).exports;
-    const module = { exports: {} };
-    loaded.set(filename, module);
-    const { code } = babel.transformSync(fs.readFileSync(filename, 'utf8'), {
-      filename,
-      babelrc: false,
-      configFile: false,
-      presets: ['module:@react-native/babel-preset'],
-    });
-    vm.runInThisContext(`(function (module, exports, require) {${code}\n})`)(module, module.exports, imported =>
-      imported.startsWith('@babel/runtime/helpers/')
-        ? require(imported)
-        : imported.startsWith('@/src/lib/project/edit-sections')
-          ? load(imported)
-          : anything,
-    );
-    return module.exports;
-  };
-  return load('@/src/lib/project/edit-sections').EDIT_SECTIONS;
-};
 
 /** The controls the plugins add, with their examples, as the app reads them from each `plugin.yml`. */
 const pluginControls = () =>
@@ -164,7 +121,8 @@ const REQUESTS = [
 
 test('requests find the control they ask for', { skip: !fs.existsSync(ADDON) && 'build the Node bindings first' }, () => {
   const { AiModel } = require(ADDON);
-  const { findableControls, rankControls } = loadTs('lib/ai/find-control.ts', {});
+  const { findableControls } = loadTs('lib/ai/find-control.ts', {});
+  const { rankControls } = loadTs('../plugins/assistant/src/rank.ts', {});
   const model = AiModel.load(MODEL);
 
   const controls = [...findableControls(editSections()), ...pluginControls()];

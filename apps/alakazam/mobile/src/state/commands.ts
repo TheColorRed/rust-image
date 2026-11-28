@@ -1,5 +1,6 @@
 import { Subject } from 'rxjs';
 import type { PhotoHarmony } from '@/src/effects/gradient-overlay';
+import type { CropAspect } from '@/src/lib/tools/crop';
 import { type ActionControl, type AdjustmentValue, type EditControl, type SliderControl } from '@/src/lib/project/edit-sections';
 
 // Fire-and-forget editor commands: UI emits them, whichever component or tool owns the behavior subscribes.
@@ -43,6 +44,9 @@ export const blemishApplyRequested$ = blemishApplyRequested.asObservable();
 /** The crop tool's Apply button was pressed. */
 export const cropApplyRequested = new Subject<void>();
 export const cropApplyRequested$ = cropApplyRequested.asObservable();
+/** The photo is to be cut to a shape at once ("make it square", from the assistant): the largest crop of that shape in the middle. */
+export const cropShapeRequested = new Subject<CropAspect>();
+export const cropShapeRequested$ = cropShapeRequested.asObservable();
 /** The red-eye tool's Auto Removal button was pressed. */
 export const redEyeAutoRequested = new Subject<void>();
 export const redEyeAutoRequested$ = redEyeAutoRequested.asObservable();

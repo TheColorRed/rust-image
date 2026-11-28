@@ -35,14 +35,17 @@ const lipColors = [
   { label: 'Deep purple plum', color: '#8C0364' },
 ];
 
-/** The lipstick and lip liner swatches. The sheer ones are lighter. */
-export const lipSwatches = swatchesOf(lipColors, (hue, saturation, brightness, label) => [
+/** How a lip color is laid on the lipstick's and the lip liner's sliders: a sheer one is lighter. Swatches and words both use it. */
+export const lipValues = (hue: number, saturation: number, brightness: number, label: string) => [
   hue,
   label.startsWith('Sheer') ? 0.45 : undefined,
   undefined,
   saturation,
   brightness,
-]);
+];
+
+/** The lipstick and lip liner swatches. */
+export const lipSwatches = swatchesOf(lipColors, lipValues);
 
 /**
  * How lip color is laid over the lips: with the lips' own light and shade showing through (Color), except for black, which darkens

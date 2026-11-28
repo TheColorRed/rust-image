@@ -4,10 +4,7 @@ import type { Rect } from '@abra/core/geometry';
 import { Image, ImageFormat, type ImageLike } from '@abra/core/image';
 import { Mask, TransformAlgorithm } from '@abra/core/mask';
 import { transform } from '@abra/core/transform';
-import { app, areaMask, areaSpots, owning, type Keep } from '@alakazam/sdk';
-
-/** The Alakazam API (`apps/alakazam/website/api`), which holds the AWS access and calls Stability AI on Bedrock. */
-const API_URL = 'https://tjoq4e6vml44h2ykvxwgrz6pgm0njbdw.lambda-url.us-east-1.on.aws';
+import { app, areaMask, areaSpots, owning, type Keep, type StabilityParams, type StabilityService } from '@alakazam/sdk';
 
 /**
  * The most pixels sent for a picture. The API takes at most 6 MB a request (Lambda's limit) and Bedrock at most 9.4 million pixels, so a
@@ -19,16 +16,12 @@ const MAX_ASPECT = 2.5;
 /** How far Bedrock grows and softens a mask's edge (its `grow_mask` default), in the pixels sent. */
 const GROW = 5;
 
-/** Calls one Stability AI service through the API and gives the picture it made, as base64. */
-async function call(service: string, params: Record<string, unknown>): Promise<string> {
-  const response = await fetch(`${API_URL}/ai/stability/${service}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  const answer = await response.json().catch(() => undefined);
-  if (!response.ok || typeof answer?.image !== 'string') throw new Error(answer?.error ?? `the service answered ${response.status}`);
-  return answer.image;
+/**
+ * Calls one Stability AI service through the app (`app.cloud.stability`) and gives the picture it made, as base64. The tools here build each
+ * service's parameters from pieces they share (the picture, a mask, a prompt), so they are passed through as the service takes them.
+ */
+async function call(service: StabilityService, params: Record<string, unknown>): Promise<string> {
+  return (await app.cloud.stability(service, params as StabilityParams[typeof service])).image;
 }
 
 /** `picture` as base64 JPEG to send, shrunk first when it has more than `most` pixels. */
@@ -113,7 +106,7 @@ function boxAround(bounds: Rect, width: number, height: number): Rect {
  * the photo keeps its own pixels.
  */
 export async function redrawArea(
-  service: string,
+  service: StabilityService,
   params: Record<string, unknown>,
   photo: ImageLike,
   area: number[][][],
@@ -147,7 +140,7 @@ export async function redrawArea(
  * picture it takes (a style to copy), sent at up to a quarter of the photo's size each. The answer is scaled to the photo's size.
  */
 export async function redrawPhoto(
-  service: string,
+  service: StabilityService,
   params: Record<string, unknown>,
   photo: ImageLike,
   keep: Keep,
@@ -163,7 +156,7 @@ export async function redrawPhoto(
 }
 
 /** Has `service` cut the photo out (Remove Background) and gives the mask of what it kept, the size of the photo. */
-export async function cutOut(service: string, photo: ImageLike, keep: Keep) {
+export async function cutOut(service: StabilityService, photo: ImageLike, keep: Keep) {
   const sent = await sendable(photo, keep);
   const data = await call(service, { image: sent.data, output_format: 'png' });
   const made = keep(await Image.readBase64Async(data));

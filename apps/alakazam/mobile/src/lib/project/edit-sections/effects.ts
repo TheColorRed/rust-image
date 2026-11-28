@@ -1,6 +1,7 @@
 import { vignette } from '@/src/effects/vignette';
 import { autoColor, autoTone, grayscale, invert, posterize, threshold } from '@abra/core/adjustments';
 import { EditSection, SliderControl } from '@/src/lib/project/edit-sections';
+import { amountFromText } from '@/src/lib/project/edit-sections/from-text';
 
 export const effects: EditSection = {
   key: 'section-effects',
@@ -57,6 +58,7 @@ export const effects: EditSection = {
       key: 'action-vignette',
       label: 'Vignette',
       examples: ['darken the edges', 'add a vignette', 'dark corners', 'focus attention on the middle'],
+      fromText: amountFromText({ slider: 'action-vignette', description: 'how dark the edges get', min: 0, max: 100 }),
       applyOnSelect: false,
       tool: (photo, [value]) => vignette(photo, value / 100),
       thumb: photo => vignette(photo, 1),
@@ -66,6 +68,10 @@ export const effects: EditSection = {
       key: 'action-posterize',
       label: 'Flat Colors',
       examples: ['fewer colors', 'posterize', 'flat blocks of color', 'make it look like a screen print'],
+      fromText: {
+        settings: [{ name: 'colors', type: 'number', description: 'how many colors each channel keeps; fewer is flatter', min: 2, max: 10 }],
+        edit: read => (typeof read.colors === 'number' ? { slider: 'action-posterize', value: Math.round(read.colors) } : undefined),
+      },
       max: 10,
       defaultValue: 5,
       deferred: true,

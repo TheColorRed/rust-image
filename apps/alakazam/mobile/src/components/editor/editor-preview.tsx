@@ -38,7 +38,7 @@ import {
   trackPreviewTransform,
 } from '@/src/state/gestures';
 import { liveSurface$, previewSize$, previewSourceImage, showingCheckpoint } from '@/src/state/preview';
-import { busy$, currentImage, currentImage$, editBaseImage, editBaseImage$, sessionPhase$ } from '@/src/state/session';
+import { busy$, currentImage, currentImageSize$, editBaseImage, editBaseImageSize$, imageSize, sessionPhase$ } from '@/src/state/session';
 import { personOutlinesVisible$, personSelection, personSelection$ } from '@/src/state/person-selection';
 import { Gizmos } from '@alakazam/mobile';
 import { editorGizmos, editorGizmos$ } from '@/src/state/gizmos';
@@ -74,9 +74,10 @@ export function EditorPreview() {
   const skinControlFocused = useObservable(isPersonControlFocused$, false);
   const personSelectionState = useObservable(personSelection$, personSelection.value);
   // People are found in the edit base, not in the screen-size preview, so their boxes are in its pixels.
-  const editBase = useObservable(editBaseImage$, editBaseImage.value);
-  const openImage = useObservable(currentImage$, currentImage.value);
-  const detectedImage = editBase ?? openImage;
+  // Sizes, not the pictures: a render must not call into a picture a crop has already freed (see `currentImageSize$`).
+  const editBaseSize = useObservable(editBaseImageSize$, imageSize(editBaseImage.value));
+  const openSize = useObservable(currentImageSize$, imageSize(currentImage.value));
+  const detectedSize = editBaseSize ?? openSize;
   const outlinesVisible = useSyncObservable(personOutlinesVisible$, false);
   const scale = useObservable(previewScale$, previewScale.value);
   const rotation = useObservable(previewRotation$, previewRotation.value);
@@ -189,7 +190,7 @@ export function EditorPreview() {
               <PersonDetectionOverlay
                 people={personSelectionState.people}
                 selectedId={personSelectionState.selectedId}
-                imageSize={detectedImage ? { width: detectedImage.width(), height: detectedImage.height() } : photo}
+                imageSize={detectedSize ?? photo}
                 previewSize={box}
               />
             )}

@@ -263,6 +263,7 @@ export function EditorPanel({
                 openGroupKey.next(crumb.open);
               }}
               hitSlop={8}
+              style={styles.crumbItem}
             >
               <Text numberOfLines={1} style={index === all.length - 1 ? styles.crumbCurrent : styles.crumb}>
                 {index > 0 ? '› ' : ''}
@@ -271,14 +272,18 @@ export function EditorPanel({
             </Pressable>
           ))}
         </View>
-        <Pressable style={styles.historyButton} onPress={() => undoRequested.next()} disabled={!canUndo} hitSlop={8}>
-          <Undo2 color={canUndo ? colors.textPrimary : colors.textTertiary} size={20} />
-        </Pressable>
-        <Pressable style={styles.historyButton} onPress={() => redoRequested.next()} disabled={!canRedo} hitSlop={8}>
-          <Redo2 color={canRedo ? colors.textPrimary : colors.textTertiary} size={20} />
-        </Pressable>
+        <View style={styles.historyButtons}>
+          <Pressable style={styles.historyButton} onPress={() => undoRequested.next()} disabled={!canUndo} hitSlop={8}>
+            <Undo2 color={canUndo ? colors.textPrimary : colors.textTertiary} size={20} />
+          </Pressable>
+          <Pressable style={styles.historyButton} onPress={() => redoRequested.next()} disabled={!canRedo} hitSlop={8}>
+            <Redo2 color={canRedo ? colors.textPrimary : colors.textTertiary} size={20} />
+          </Pressable>
+        </View>
+        {/* Always there, even empty, so it keeps its share of the row and undo and redo stay in the middle. */}
+        <View style={styles.clearButtons}>
         {clearOpen && (
-          <View style={styles.clearButtons}>
+          <>
             {resetOpen && (
               <Pressable
                 onPress={resetOpen}
@@ -310,8 +315,9 @@ export function EditorPanel({
             >
               <X color={colors.textPrimary} size={16} />
             </Pressable>
-          </View>
+          </>
         )}
+        </View>
       </View>
       <View
         onLayout={event => devDebug('panel', 'controls height', event.nativeEvent.layout.height)}

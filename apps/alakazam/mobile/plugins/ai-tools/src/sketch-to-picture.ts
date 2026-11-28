@@ -6,6 +6,8 @@ const TOOL_KEY = toolKey('sketch-to-picture');
 /** AI > Sketch to Picture: treats the photo as a drawing and makes a finished picture of it as described (Stability AI Control Sketch). */
 export default (): EditControl => ({
   kind: 'tool',
+  // It sends the photo to Stability AI, which costs money for every picture, so the assistant prefers a tool on the device that does the same.
+  cloud: true,
   key: TOOL_KEY,
   panel: 'photo',
   label: 'Sketch to Picture',
@@ -19,7 +21,8 @@ export default (): EditControl => ({
   },
   onApply: answers => {
     const { prompt } = answers as { prompt: string };
-    void edit(TOOL_KEY, { notice: 'Making the picture', detail: prompt, failure: 'Could not make the picture' }, (photo, keep) =>
+    // Returned, so a caller (the assistant running steps) can wait for the photo to be done.
+    return edit(TOOL_KEY, { notice: 'Making the picture', detail: prompt, failure: 'Could not make the picture' }, (photo, keep) =>
       redrawPhoto('control-sketch', { prompt }, photo, keep),
     );
   },

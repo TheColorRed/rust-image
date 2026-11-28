@@ -3,6 +3,7 @@ import { gaussianBlur } from '@abra/core/filters';
 import { Mask, type MaskLike } from '@abra/core/mask';
 import {
   belongsTo,
+  colorFromText,
   toolKey,
   derivedFor,
   owning,
@@ -11,7 +12,7 @@ import {
   type Painting,
   type ToolContext,
 } from '@alakazam/sdk';
-import { lipBlend, lipSwatches } from './lips';
+import { lipBlend, lipSwatches, lipValues } from './lips';
 import { MAKEUP_MODELS, makeupMasks } from './makeup-models';
 
 /**
@@ -85,6 +86,7 @@ export default function (): EditControl {
     // swatch is a choice a person can see. A swatch is a hue on the bar (1 minus its degrees around the wheel over 360, since the bar runs
     // backwards), how vivid it is and how bright. A "sheer" shade also sets a light strength. Black and white come first.
     swatches: lipSwatches,
+    fromText: colorFromText({ slider: toolKey('slider-lipstick'), description: 'the color of the lipstick', values: lipValues }),
     // The AI finds the lips once, when the control opens; dragging only changes the color, the strength or the edge.
     preload: makeupMasks,
     layer: {

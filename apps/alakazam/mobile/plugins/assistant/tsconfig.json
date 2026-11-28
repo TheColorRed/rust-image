@@ -1,0 +1,6 @@
+{
+  "extends": "../tsconfig.base.json",
+  // The script runs in the app's JavaScript engine, so React Native's globals are there.
+  "compilerOptions": { "types": ["react-native"] },
+  "include": ["src/**/*.ts"]
+}

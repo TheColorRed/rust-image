@@ -8,6 +8,7 @@ import {
   PHOTO_HARMONIES,
   gradientFromPhoto,
   gradientOverlay,
+  gradientValues,
   withCustomGradient,
 } from '@/src/effects/gradient-overlay';
 import {
@@ -15,7 +16,11 @@ import {
   STRIPE_AT,
   STRIPE_DEFAULTS,
   STRIPE_LOOKS,
+  STRIPE_WORDS,
+  decodeWords,
   stripeOverlay,
+  stripeValues,
+  withWords,
 } from '@/src/effects/stripe-overlay';
 import { type ImageLike } from '@abra/core/image';
 import Type from 'lucide-react-native/icons/type';
@@ -26,7 +31,7 @@ import Pipette from 'lucide-react-native/icons/pipette';
 import User from 'lucide-react-native/icons/user';
 import { subjectMask } from '@/src/lib/ai/subject';
 import { gradientChoiceRequested, stripeTextRequested } from '@/src/state/commands';
-import { EditSection, MixedControl, SliderControl, type ToolContext } from '@/src/lib/project/edit-sections';
+import { EditSection, MixedControl, SliderControl, type FromText, type ToolContext } from '@/src/lib/project/edit-sections';
 import {
   GRADIENT_KEY,
   GRADIENT_SETTINGS_KEY as SETTINGS_KEY,
@@ -34,11 +39,51 @@ import {
   STRIPE_SETTINGS_KEY,
 } from '@/src/lib/project/edit-sections/keys';
 
+/** How far apart, as a share of the photo, the two ends of a gradient read from words must be to be used. */
+const MIN_HANDLE_GAP = 0.1;
+
+/**
+ * A gradient from words: "a gradient from red to blue" or "red at the top left to purple at the bottom right". The colors are spread evenly
+ * along it, fully strong, and the places are where its two handles go. What was not said keeps what the gradient has now.
+ */
+const gradientFromText: FromText = {
+  settings: [
+    { name: 'colors', type: 'colors', description: 'the colors of the gradient, from the first color to the last' },
+    { name: 'start', type: 'point', description: 'where on the photo the first color is' },
+    { name: 'end', type: 'point', description: 'where on the photo the last color is' },
+  ],
+  edit: (read, current) => {
+    const saved = current(SETTINGS_KEY);
+    let values = gradientValues(Array.isArray(saved) ? saved : []);
+    let start = Array.isArray(read.start) && read.start.length === 2 ? (read.start as [number, number]) : undefined;
+    let end = Array.isArray(read.end) && read.end.length === 2 ? (read.end as [number, number]) : undefined;
+    // A small model asked for places the person never named puts both ends in the same spot (the middle). Ends that close make no
+    // gradient, only the first color, so the handles stay where they are and only the colors change.
+    if (start && end && Math.hypot(start[0] - end[0], start[1] - end[1]) < MIN_HANDLE_GAP) start = end = undefined;
+    if (start) [values[GRADIENT_AT.startX], values[GRADIENT_AT.startY]] = start;
+    if (end) [values[GRADIENT_AT.endX], values[GRADIENT_AT.endY]] = end;
+    const colors = Array.isArray(read.colors) ? (read.colors as string[]) : [];
+    if (colors.length > 0) {
+      const rgb = (hex: string) => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16)) as [number, number, number];
+      const spread = colors.length === 1 ? [colors[0], colors[0]] : colors;
+      values = withCustomGradient(values, {
+        colors: spread.map((color, index) => ({ at: index / (spread.length - 1), color: rgb(color) })),
+        alphas: [
+          { at: 0, alpha: 255 },
+          { at: 1, alpha: 255 },
+        ],
+      });
+    }
+    return start || end || colors.length > 0 ? { slider: SETTINGS_KEY, value: values } : undefined;
+  },
+};
+
 /** Things people lay over their photo. The gradient is the first. */
 export const gradientControl: MixedControl = {
   kind: 'mixed',
   key: GRADIENT_KEY,
   label: 'Gradient',
+  fromText: gradientFromText,
   examples: ['make a gradient', 'add a color gradient over the photo', 'fade from one color to another', 'colored overlay that fades', 'gradient overlay', 'two colors blending across the photo', 'a color wash over the picture'],
   thumb: photo => gradientOverlay(photo, []),
   tool: (photo, [values], { preloaded }) => gradientOverlay(photo, values, preloaded),
@@ -165,6 +210,42 @@ const stripeSlider = (key: string, label: string, min: number, max: number, step
   ({ kind: 'slider', key: `${STRIPE_KEY}-${key}`, label, min, max, step, defaultValue, pillFormat: pill, applyOnSelect: true, deferred: true }) satisfies SliderControl<number>;
 
 /**
+ * Title bars from words: "add a title that says Summer 2026", "a red title bar saying Day One with Beach Trip under it". The words replace the
+ * ones on the stripes and the colors are one of the looks. A title asked for with no sub text hides the sub stripe while it still shows the
+ * ready-made words, so "Subtitle" is not left under someone's title.
+ */
+const stripeFromText: FromText = {
+  settings: [
+    { name: 'title', type: 'text', description: 'the exact words of the title, the main line, as the person wrote them' },
+    { name: 'subtitle', type: 'text', description: 'the exact words of the smaller second line under the title, only if the person gave one' },
+    {
+      name: 'look',
+      type: 'choice',
+      // What each look is, in the words a person uses for it (the order of `STRIPE_LOOKS`).
+      description:
+        'the colors of the bars, only if the person named a color: Royal is blue, Cherry is red, Sunny is yellow, Orange is orange, Teal is ' +
+        'teal, Forest is green, Plum is purple, Mono is white with black letters',
+      options: STRIPE_LOOKS.map(look => look.label),
+    },
+  ],
+  edit: (read, current) => {
+    const saved = current(STRIPE_SETTINGS_KEY);
+    const values = stripeValues(Array.isArray(saved) ? saved : saved === undefined ? [] : [saved]);
+    const words = decodeWords(values);
+    const said = (setting: unknown) => (typeof setting === 'string' && setting.trim() ? setting.trim() : undefined);
+    const title = said(read.title);
+    const subtitle = said(read.subtitle);
+    const look = STRIPE_LOOKS.findIndex(each => each.label === read.look);
+    if (!title && !subtitle && look < 0) return undefined;
+    const next = withWords(values, { ...words, title: title ?? words.title, subtitle: subtitle ?? words.subtitle });
+    if (look >= 0) next[STRIPE_AT.look] = look;
+    if (subtitle) next[STRIPE_AT.showSub] = 1;
+    else if (title && words.subtitle === STRIPE_WORDS.subtitle) next[STRIPE_AT.showSub] = 0;
+    return { slider: STRIPE_SETTINGS_KEY, value: next };
+  },
+};
+
+/**
  * Tilted stripes with text on them, like the title cards of a TV show. The text is set in dialogs (see `StripeWordsDialog`). The row shows the
  * text, the colors, Move & Turn (with its Position, Rotation and Sub Align), then the Strength, Size and Padding. The Strength slider holds what
  * the pickers save (the colors, the switches and the text), so a change of text or colors is one step to undo like any other.
@@ -173,7 +254,15 @@ export const stripeControl: MixedControl = {
   kind: 'mixed',
   key: STRIPE_KEY,
   label: 'Title Bars',
-  examples: ['add a title', 'put text on a banner', 'add a caption bar', 'write words on the photo', 'title bar with text'],
+  examples: [
+    'add a title',
+    'put text on a banner',
+    'add a caption bar',
+    'write words on the photo',
+    'title bar with text',
+    'add a title that says Summer Vacation',
+  ],
+  fromText: stripeFromText,
   thumb: photo => stripeOverlay(photo, []),
   // The values of each slider, in the order they are found: the position, the angle, the sub stripe's gap and shift, the strength (with what the
   // pickers saved after it), the size and the padding.

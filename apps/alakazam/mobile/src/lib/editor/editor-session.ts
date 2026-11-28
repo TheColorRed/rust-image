@@ -5,14 +5,6 @@ import { watchAiWorkForStalls } from '@/src/lib/dev/stall-monitor';
 // Development only: logs every time the screen could not answer touches while the AI worked (see `watchAiWorkForStalls`).
 watchAiWorkForStalls();
 import { clearAnalysis } from '@/src/lib/ai/analysis';
-import { SKIN_EVEN_OUT_KEY, SKIN_SMOOTH_KEY, SKIN_TAN_KEY, SKIN_TONE_KEY } from '@/src/lib/project/edit-sections/keys';
-import {
-  EDGE_REFINEMENT,
-  HAIR_MODELS,
-  MAKEUP_MODELS,
-  PERSON_DETECTION,
-  SKIN_SEGMENTATION,
-} from '@/src/lib/ai/faces';
 import { batch } from '@/src/lib/utils/batch';
 import { resolveLocalPhotoPath, toLocalPath, type EditablePhoto } from '@/src/lib/editor/edit-source';
 import { clearTimeline } from '@/src/lib/editor/editor-history';
@@ -156,30 +148,10 @@ function rescanSubject() {
   analysisVersion.next(analysisVersion.value + 1);
 }
 
-registerAiAnalysis('makeup', {
-  roles: MAKEUP_MODELS,
-  required: MAKEUP_MODELS,
-  usedBy: control => control.preload === makeupMasks,
-  regenerate: rescanFaceMasks,
-});
-registerAiAnalysis('hair', {
-  roles: HAIR_MODELS,
-  required: HAIR_MODELS,
-  usedBy: control => control.analysisGroup === 'hair',
-  regenerate: rescanHair,
-});
-registerAiAnalysis('subject', {
-  roles: [PERSON_DETECTION, SKIN_SEGMENTATION, EDGE_REFINEMENT],
-  required: [PERSON_DETECTION],
-  usedBy: control => control.preload === subjectMask,
-  regenerate: rescanSubject,
-});
-registerAiAnalysis('people', {
-  roles: [SKIN_SEGMENTATION, PERSON_DETECTION],
-  required: [SKIN_SEGMENTATION, PERSON_DETECTION],
-  usedBy: control => [SKIN_EVEN_OUT_KEY, SKIN_SMOOTH_KEY, SKIN_TAN_KEY, SKIN_TONE_KEY].includes(control.key),
-  regenerate: rescanPeople,
-});
+registerAiAnalysis('makeup', rescanFaceMasks);
+registerAiAnalysis('hair', rescanHair);
+registerAiAnalysis('subject', rescanSubject);
+registerAiAnalysis('people', rescanPeople);
 
 /**
  * Saves the document's editable control values and rendered pixel stack. Undo and redo stay in memory for this session only.

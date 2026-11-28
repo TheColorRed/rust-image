@@ -175,6 +175,25 @@
             },
             "additionalProperties": false
           }
+        },
+        "buttons": {
+          "description": "Buttons the plugin adds to the app. Tapping one runs the default export of its script.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "place", "label", "icon", "entry"],
+            "properties": {
+              "id": { "$ref": "#/$defs/contributionId" },
+              "place": {
+                "description": "Where the button goes. `editor-toolbar` is the editor's top bar; on a narrow screen its actions are listed in a drawer.",
+                "enum": ["editor-toolbar"]
+              },
+              "label": { "description": "What the button says, as a person sees it.", "type": "string", "minLength": 1 },
+              "icon": { "description": "A Lucide icon, by its name on lucide.dev, like `sparkles`.", "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+              "entry": { "$ref": "#/$defs/filePath" }
+            },
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false

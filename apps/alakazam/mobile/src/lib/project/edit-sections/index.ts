@@ -8,6 +8,7 @@ import { type BlendMode } from '@abra/core/blend';
 import { type ImageLike } from '@abra/core/image';
 import { type MaskLike } from '@abra/core/mask';
 import { type AbraImageLike } from '@alakazam/mobile';
+import type { ReadSettings, TextSetting } from '@alakazam/sdk';
 import { adjustments } from '@/src/lib/project/edit-sections/adjustments';
 import { blur } from '@/src/lib/project/edit-sections/blur';
 import { cleanup } from '@/src/lib/project/edit-sections/cleanup';
@@ -115,11 +116,39 @@ export type Preloading = void | DataLike | DataLike[] | Record<string, DataLike>
 export type ControlExamples = {
   /**
    * Ways a person might ask for the control in their own words, such as `make a gradient`, so the app can find it from what they type (with
-   * the `text-embedding` model, see `lib/ai/find-control`). Each idea once, in plain words, not the same request reworded. Phrase some the
-   * way people ask ("make the whole photo black and white"), not only as names: the model weighs the shape of a sentence. `tests/routing.test.cjs`
-   * checks that requests find their control. A plugin's controls get theirs from its `plugin.yml`.
+   * the `text-embedding` model; the Find a tool plugin does the finding). Each idea once, in plain words, not the same request reworded. Phrase
+   * some the way people ask ("make the whole photo black and white"), not only as names: the model weighs the shape of a sentence.
+   * `tests/routing.test.cjs` checks that requests find their control. A plugin's controls get theirs from its `plugin.yml`.
    */
   examples?: string[];
+  /** How the control takes its settings from what a person typed: "make the image brighter by 20%" sets Brightness to 20. */
+  fromText?: FromText;
+  /** True for a control that sends the photo to a cloud service that costs money (Stability AI). The assistant prefers one on the device. */
+  cloud?: boolean;
+};
+
+/** The settings a control takes from words and what was read, as `app.cloud.understand` gives them (see the SDK). */
+export type { ReadSettings, TextSetting } from '@alakazam/sdk';
+
+/**
+ * An edit made from words: a slider set to a value; some places of a slider that holds several values (`set`, by place), the others kept as
+ * they are (or their defaults); or actions applied in order (a repeatable one may be listed more than once).
+ */
+export type TextEdit =
+  | { slider: string; value: AdjustmentValue }
+  | { slider: string; set: Record<number, number> }
+  | { actions: string[] }
+  /** A tool run with the answers its `ask` dialog would have collected, by field name, as if the person had filled it in. */
+  | { tool: string; answers: Record<string, string | number> };
+
+/** The settings a control takes from words, and how what was read becomes an edit of it. */
+export type FromText = {
+  settings: TextSetting[];
+  /**
+   * The edit for what was read, or `undefined` when it says nothing the control can use. `current` is what a slider holds now, so a
+   * control that keeps several settings in one slider changes only what was asked for.
+   */
+  edit: (read: ReadSettings, current: (sliderKey: string) => AdjustmentValue | undefined) => TextEdit | undefined;
 };
 
 /**

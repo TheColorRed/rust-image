@@ -2,14 +2,12 @@
 //!
 //! [`Matting`] runs the RVM ONNX model on one picture and returns its alpha matte as an Abra [`Mask`]. The model has
 //! recurrent states for video; a photo has no earlier frame, so each run starts from empty states and reads only the
-//! alpha. The manifest is built in, so a caller only needs the `.onnx` file.
+//! alpha. The manifest is the `.yml` beside the `.onnx`.
 
 use abra_ai_core::{AiError, ImageAi, InputSpec, Manifest, ReportsProgress, onnx::OnnxSession};
 use abra_core::{Image, TransformAlgorithm};
 pub use mask::Mask;
 use std::path::Path;
-
-const MANIFEST: &str = include_str!("../models/rvm_mobilenetv3_fp32.yml");
 
 /// The start of a clip: each recurrent state is a single zero.
 const EMPTY_STATE: [f32; 1] = [0.0];
@@ -30,11 +28,11 @@ pub mod prelude {
 impl ImageAi for Matting {
   type Output = Mask;
 
-  /// Loads a Robust Video Matting ONNX model from `p_model_path`.
+  /// Loads a Robust Video Matting ONNX model from `p_model_path`, with its manifest beside it (the `.yml` of the same name).
   ///
   /// The caller decides where the model lives. It must have this model's input and output layout.
   fn load(p_model_path: impl AsRef<Path>) -> Result<Self, AiError> {
-    let manifest = Manifest::parse(MANIFEST)?;
+    let manifest = Manifest::load(p_model_path.as_ref())?;
     Ok(Self {
       session: OnnxSession::from_file(p_model_path, None)?,
       input: InputSpec::from_manifest(&manifest)?,
@@ -95,8 +93,8 @@ mod tests {
   use super::*;
 
   #[test]
-  fn the_built_in_manifest_describes_how_to_feed_the_model() {
-    let manifest = Manifest::parse(MANIFEST).unwrap();
+  fn the_manifest_beside_the_model_describes_how_to_feed_it() {
+    let manifest = Manifest::load(concat!(env!("CARGO_MANIFEST_DIR"), "/models/rvm_mobilenetv3_fp32.onnx")).unwrap();
     assert!(InputSpec::from_manifest(&manifest).is_ok());
     assert!(manifest.required_number("downsample_ratio").is_ok());
   }

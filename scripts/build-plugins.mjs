@@ -12,7 +12,10 @@ const requested = process.argv.slice(2);
 const args = requested.length ? requested.map(value => {
   const direct = path.resolve(value);
   return path.isAbsolute(value) || value.includes('/') || value.includes('\\') ? direct : path.join(pluginsDir, value);
-}) : readdirSync(pluginsDir).map(folder => path.join(pluginsDir, folder)).filter(dir => existsSync(path.join(dir, 'plugin.yml')));
+}) : readdirSync(pluginsDir)
+  .map(folder => path.join(pluginsDir, folder))
+  // Only plugins with code to build: an AI model plugin (a plugin.yml and its model files) has nothing to build.
+  .filter(dir => existsSync(path.join(dir, 'plugin.yml')) && existsSync(path.join(dir, 'src')));
 const tsc = path.join(root, 'node_modules/typescript/bin/tsc');
 for (const dir of args) {
   if (existsSync(path.join(dir, 'tsconfig.json'))) execFileSync(process.execPath, [tsc, '-p', dir], { stdio: 'inherit' });

@@ -6,6 +6,8 @@ const TOOL_KEY = toolKey('generate');
 /** AI > Generate: circle part of the photo, say what to put there, and Stability AI Inpaint makes it. */
 export default (): EditControl => ({
   kind: 'tool',
+  // It sends the photo to Stability AI, which costs money for every picture, so the assistant prefers a tool on the device that does the same.
+  cloud: true,
   key: TOOL_KEY,
   panel: 'area',
   label: 'Generate',
@@ -23,7 +25,8 @@ export default (): EditControl => ({
     const { prompt } = answers as { prompt: string };
     const area = app.editor.area(TOOL_KEY);
     if (area.length === 0) return;
-    void edit(
+    // Returned, so a caller (the assistant running steps) can wait for the photo to be done.
+    return edit(
       TOOL_KEY,
       { notice: 'Generating', detail: prompt, failure: 'Could not make it' },
       (photo, keep) => redrawArea('inpaint', { prompt }, photo, area, keep),

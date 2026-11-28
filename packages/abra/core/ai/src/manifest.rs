@@ -210,6 +210,15 @@ impl Manifest {
     self.decoder.as_deref()
   }
 
+  /// The same manifest with another decoder, to read the model's output another way: a `semantic-mask` model read as a `label-map` gives
+  /// the class of every pixel instead of a mask of some of them. The decoder takes what it needs from the same `params` and `classes`.
+  ///
+  /// - `p_decoder`: The decoder's name, such as `label-map`.
+  pub fn with_decoder(mut self, p_decoder: &str) -> Self {
+    self.decoder = Some(p_decoder.to_string());
+    self
+  }
+
   /// The names of the classes the model tells apart, in the order of its output channels.
   pub fn classes(&self) -> &[String] {
     &self.classes
@@ -289,6 +298,13 @@ mod tests {
     assert_eq!(control.parameters.len(), 1, "a parameter needs a name and an index");
     assert_eq!((control.parameters[0].name.as_str(), control.parameters[0].index), ("deblur", 0));
     assert!(Manifest::parse("name: x\ncontrol:\n  size: 0\n").unwrap().control().is_none());
+  }
+
+  #[test]
+  fn another_decoder_reads_the_same_params() {
+    let manifest = Manifest::parse(TEXT).unwrap().with_decoder("label-map");
+    assert_eq!(manifest.decoder(), Some("label-map"));
+    assert_eq!((manifest.number("input_size"), manifest.classes().len()), (Some(256.0), 2));
   }
 
   #[test]

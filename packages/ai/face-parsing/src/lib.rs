@@ -2,14 +2,12 @@
 //!
 //! [`FaceParser`] labels a face crop as skin, eyes, eyebrows, ears, nose, mouth, lips, hair, and
 //! related regions. Use the returned [`FaceSegmentation`] to create a mask for any one feature.
-//! It is [`AiModel`] with the model's manifest built in.
+//! It is [`AiModel`]: the model's manifest is the `.yml` beside the `.onnx` (the app ships both in its `ai-face-parsing` plugin).
 
 use abra_ai_core::{AiError, AiModel, AiOutput, ImageAi, LabelMap, Placeable, ReportsProgress};
 use abra_core::Image;
 pub use mask::Mask;
 use std::path::Path;
-
-const MANIFEST: &str = include_str!("../models/resnet18.yml");
 
 /// Regions labelled by the CelebAMask-HQ face-parsing model.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -79,7 +77,7 @@ impl ImageAi for FaceParser {
   /// Loads a 19-class BiSeNet face-parsing ONNX model from `p_model_path`.
   fn load(p_model_path: impl AsRef<Path>) -> Result<Self, AiError> {
     Ok(Self {
-      model: AiModel::load_with_manifest(p_model_path, MANIFEST)?,
+      model: AiModel::load(p_model_path)?,
     })
   }
 
@@ -130,9 +128,12 @@ fn region_from_label(p_label: u8) -> Option<FaceRegion> {
 mod tests {
   use super::*;
 
+  /// The model the app ships, in its plugin folder, with its manifest beside it.
+  const MODEL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../apps/alakazam/mobile/plugins/ai-face-parsing/resnet18.onnx");
+
   #[test]
-  fn the_built_in_manifest_names_every_region() {
-    let manifest = abra_ai_core::Manifest::parse(MANIFEST).unwrap();
+  fn the_shipped_manifest_names_every_region() {
+    let manifest = abra_ai_core::Manifest::load(MODEL).unwrap();
     assert_eq!(manifest.decoder(), Some("label-map"));
     assert_eq!(manifest.classes().len(), 19);
     assert!(abra_ai_core::InputSpec::from_manifest(&manifest).is_ok());
@@ -157,7 +158,7 @@ mod tests {
 
   #[test]
   fn runs_the_bundled_model() {
-    let model = concat!(env!("CARGO_MANIFEST_DIR"), "/models/resnet18.onnx");
+    let model = MODEL;
     // Without Git LFS the file is a small pointer, not a model.
     if std::fs::metadata(model).map(|metadata| metadata.len()).unwrap_or(0) < 1_000_000 {
       return;

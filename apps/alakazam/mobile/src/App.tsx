@@ -26,6 +26,8 @@ import { ColorPickerDialog } from '@/src/components/color-picker/color-picker-di
 import { CurvePickerDialog } from '@/src/components/curve-picker/curve-picker-dialog';
 import { GradientPickerDialog } from '@/src/components/gradient-picker/gradient-picker-dialog';
 import { PickerHost } from '@/src/components/picker-host';
+import { AskChoiceDialog, AskTextDialog } from '@/src/components/ask-dialogs';
+import { askChoiceDialog, askTextDialog } from '@/src/state/plugin-dialogs';
 import { colorPicker } from '@/src/state/color-picker';
 import { curvePicker } from '@/src/state/curve-picker';
 import { gradientPicker } from '@/src/state/gradient-picker';
@@ -54,6 +56,8 @@ export default function App() {
         {/* Before the color picker, so a color picked for a stop is shown over the gradient editor. */}
         <PickerHost channel={gradientPicker} Dialog={GradientPickerDialog} />
         <PickerHost channel={colorPicker} Dialog={ColorPickerDialog} />
+        <PickerHost channel={askTextDialog} Dialog={AskTextDialog} />
+        <PickerHost channel={askChoiceDialog} Dialog={AskChoiceDialog} />
       </SafeAreaProvider>
     </ThemeProvider>
   );

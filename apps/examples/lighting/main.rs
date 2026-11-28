@@ -3,7 +3,7 @@ use abra_ai_core::{AiModel, AiOutput};
 use abra_lighting::prelude::*;
 use tools::atlas_with;
 
-const MODEL: &str = "packages/ai/depth/models/depth_anything_v2_small.onnx";
+const MODEL: &str = "apps/alakazam/mobile/plugins/ai-depth/depth_anything_v2_small.onnx";
 const FILE: &str = "assets\\34KK-breasts.webp";
 
 fn main() {

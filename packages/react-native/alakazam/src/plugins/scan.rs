@@ -84,6 +84,20 @@ pub struct PluginWorkspace {
   pub entry_path: String,
 }
 
+/// A button a plugin adds to the app. Tapping it runs the default export of its script.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct PluginButton {
+  pub id: String,
+  /// Where it goes, by the name `plugin.yml` uses: `editor-toolbar`.
+  pub place: String,
+  /// What it says, as a person sees it.
+  pub label: String,
+  /// The Lucide icon it shows, by its name on lucide.dev.
+  pub icon: String,
+  /// The script, as a path on this device.
+  pub entry_path: String,
+}
+
 /// A plugin found in the folder, and everything it adds.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct PluginInfo {
@@ -111,6 +125,7 @@ pub struct PluginInfo {
   pub pipelines: Vec<PluginPipeline>,
   pub scripts: Vec<PluginScript>,
   pub workspaces: Vec<PluginWorkspace>,
+  pub buttons: Vec<PluginButton>,
   /// The controls the plugin adds, under one root or several, in the order they go in their place.
   pub controls: Vec<PluginControl>,
 }
@@ -208,6 +223,17 @@ fn info(p_plugin: &Plugin, p_registry: &PluginRegistry) -> PluginInfo {
         title: workspace.title.clone(),
         description: workspace.description.clone(),
         entry_path: path(p_plugin, &workspace.entry),
+      })
+      .collect(),
+    buttons: manifest
+      .buttons
+      .iter()
+      .map(|button| PluginButton {
+        id: button.id.clone(),
+        place: button.place.name().to_string(),
+        label: button.label.clone(),
+        icon: button.icon.clone(),
+        entry_path: path(p_plugin, &button.entry),
       })
       .collect(),
     controls: manifest

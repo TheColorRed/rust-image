@@ -18,7 +18,7 @@ import {
   previewTranslateValue,
   previewTranslateValue$,
 } from '@/src/state/gestures';
-import { currentImage, currentImage$ } from '@/src/state/session';
+import { currentImage, currentImageSize$, imageSize } from '@/src/state/session';
 
 /** The least a place to tap may be across, in dp, so a short word is still easy to hit. */
 const MIN_TAP = 44;
@@ -38,12 +38,13 @@ export function StripeTextTaps() {
   const scale = useObservable(previewScaleValue$, previewScaleValue.value);
   const translate = useObservable(previewTranslateValue$, previewTranslateValue.value);
   const rotation = useObservable(previewRotationValue$, previewRotationValue.value);
-  const image = useObservable(currentImage$, currentImage.value);
+  // The photo's size, not the photo: a render must not call into a picture a crop has already freed (see `currentImageSize$`).
+  const image = useObservable(currentImageSize$, imageSize(currentImage.value));
 
   // Where the text is on the photo, worked out again only when an edit or the photo changes (it makes the text pictures, which a drag of the
   // preview must not do for every move).
   const boxes = useMemo(() => {
-    if (!image || image.width() === 0 || image.height() === 0) return null;
+    if (!image) return null;
     const value = (key: string) => sliderValues(sliderOf(key), edits[key])[0];
     const [gap, shift] = sliderValues(sliderOf(`${STRIPE_KEY}-align-settings`), edits[`${STRIPE_KEY}-align-settings`]);
     const placed: StripePlace = {
@@ -56,7 +57,7 @@ export function StripeTextTaps() {
       shift,
     };
     const values = stripeValues(sliderValues(sliderOf(STRIPE_SETTINGS_KEY), edits[STRIPE_SETTINGS_KEY]));
-    return stripeTextBoxes(image.width(), image.height(), values, placed);
+    return stripeTextBoxes(image.width, image.height, values, placed);
   }, [edits, image]);
 
   if (!box || !image || !boxes) return null;
@@ -68,11 +69,11 @@ export function StripeTextTaps() {
     const down = [-Math.sin(radians), Math.cos(radians)] as const;
     const corner = (sideways: number, downwards: number) =>
       computePreviewScreenPoint(
-        { width: image.width(), height: image.height() },
+        image,
         { box, scale, translate, rotation },
         {
-          x: (text.x + along[0] * sideways * (text.width / 2) + down[0] * downwards * (text.height / 2)) / image.width(),
-          y: (text.y + along[1] * sideways * (text.width / 2) + down[1] * downwards * (text.height / 2)) / image.height(),
+          x: (text.x + along[0] * sideways * (text.width / 2) + down[0] * downwards * (text.height / 2)) / image.width,
+          y: (text.y + along[1] * sideways * (text.width / 2) + down[1] * downwards * (text.height / 2)) / image.height,
         },
       );
     const [topLeft, topRight, bottomLeft] = [corner(-1, -1), corner(1, -1), corner(-1, 1)];

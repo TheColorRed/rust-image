@@ -72,7 +72,7 @@ fn mixer(p_hue: f32, p_saturation: f32, p_value: f32, p_strength: f32) -> [[f32;
 #[test]
 fn lipstick_contact_sheet() {
   let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-  let model = concat!(env!("CARGO_MANIFEST_DIR"), "/models/resnet18.onnx");
+  let model = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../apps/alakazam/mobile/plugins/ai-face-parsing/resnet18.onnx");
   if std::fs::metadata(model).map(|metadata| metadata.len()).unwrap_or(0) < 1_000_000 {
     return;
   }

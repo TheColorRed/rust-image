@@ -33,7 +33,7 @@ try {
 }
 ```
 
-The runtime toolkit exposes generic app capabilities through `app`: `app.editor` provides the current image, drawn areas, and editor state; `app.ai` provides model selection, loading, inference, and progress; `app.history` commits and saves edits; and `app.tools` displays temporary tool feedback. These APIs are intended to let plugins connect their own domain logic to the app without putting plugin-specific behavior in the toolkit.
+The runtime toolkit exposes generic app capabilities through `app`: `app.editor` provides the current image, drawn areas, and editor state; `app.ai` provides model selection, loading, inference, and progress; `app.history` commits and saves edits; `app.tools` displays temporary tool feedback; and `app.cloud` runs AI on the server through the Alakazam API: `app.cloud.stability(service, params)` for Stability AI's image services (typed per service by `StabilityParams`) and `app.cloud.understand(text, control)` to read a control's settings out of what a person typed. A plugin never calls the API itself or holds its address. These APIs are intended to let plugins connect their own domain logic to the app without putting plugin-specific behavior in the toolkit.
 
 A tool control may provide `onApply` for an app-provided panel action and `panel` to select an app panel by its registered identifier. Plugins own their operation keys and behavior. For example, object removal uses the generic editor, AI, history, and feedback APIs while keeping the removal operation in the object-remover plugin.
 
