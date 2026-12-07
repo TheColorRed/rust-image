@@ -16,6 +16,12 @@ Always look for and read one or more skills that are related to the task you are
 - Prefer approaches that give higher quality image results over legacy approaches.
 - Rewrite dependencies and code that rely on a legacy approach to use the new, preferred method, for example by changing the signature and updating every caller rather than leaving a shim for the old one.
 
+## GPU Always
+
+- All image and drawing work runs on the GPU. This is not only for effects: overlays, gizmos, handles, lines, dots and previews count too, however small they look.
+- Never add a CPU drawing or pixel path as the normal way something is done, including by copying code that does. The CPU is only the fallback for a device with no GPU (the library must still work there), and it gives the same result.
+- When code you touch does GPU-capable work on the CPU, move it to the GPU as part of the task, or tell the user where it is.
+
 ## Performance
 
 - Running on a reduced copy of an image (a proxy, a thumbnail, a pre-resized photo) to make something fast is a last resort. First make the work on the full-quality image cheaper: keep decoded images between rebuilds, cache results that did not change, run on the GPU, and skip work that is not needed. A reduced copy gives up quality, so use one only when none of those is enough, and say so when you do.
@@ -51,3 +57,14 @@ This is a standing sub-task of every other task. While you read or change code f
 - Native allocations can be profiled with Perfetto `heapprofd` on the debug build and turned into function names with the NDK's `llvm-symbolizer` against `target/aarch64-linux-android/debug/libalakazam_mobile.so`. The profile only gives a final snapshot, so also sample `dumpsys meminfo` over time.
 - A freeze is found with `dumpsys activity exit-info`, `dumpsys input`, a `kill -3` thread dump through `run-as` and `adb bugreport` (the trace is in `FS/data/anr/`), not by guessing. Two threads each waiting on a lock the other holds is a deadlock.
 - Unresolved at the time of writing: the JavaScript engine heap in the mobile app grew about 20 MB an hour during a long run. That run only had the particle maker open, so it is **not known** where the growth is: it may be the particle maker, the plugin host, the preview, React Native or the app's own state, and it may happen in other screens too. Do not assume it is the particle maker. Watch for anything in the app's JS that is added to over time and never removed (an array, a `Map`, a subscription, a closure, a log buffer, an rxjs stream that is never unsubscribed), in whatever code you touch. A heap snapshot with Chrome DevTools, taken at the start and again hours later, would show which objects pile up, and a long run of a different screen would show whether the growth follows the particle maker or the app.
+
+## graphify
+
+This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
+
+Rules:
+- When graphify-out/graph.json exists, run `graphify query "<question>"` before your first grep, search or source-file read for a codebase question, and put this rule in every subagent prompt that explores code. Read raw files only for lines the graph or an earlier read already located. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. When the answer is under a Markdown heading, `graphify section "<heading>"` prints that section's text, so the .md need not be opened. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
+- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
+- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
+- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
+- A committed graphify-out/graph.json is rewritten whole on every build, so a large diff to it in a pull request is expected. Do not flag it as churn or suggest skipping the graph rebuild or its hooks.

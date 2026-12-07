@@ -93,3 +93,12 @@ test('the base picture is the last applied blemish, and undoing it goes back to 
   assert.equal(baseIndexAt(timeline.entries, 1), -1, 'before the blemish the original is the base');
   assert.deepEqual(recipeAt(timeline.entries, 1).adjustments, { brightness: 20 });
 });
+
+test('undoing back to the start brings back the edits the session opened with, not an empty edit', () => {
+  const opened = { adjustments: { 'action-bleach-bypass': 0.6 }, appliedActions: [] };
+  let timeline = { ...emptyTimeline, start: opened };
+  timeline = pushEntry(timeline, blemish(opened)).timeline;
+  assert.deepEqual(recipeAt(timeline.entries, 1, timeline.start).adjustments, {}, 'the crop baked them into the picture');
+  const undone = moveCursor(timeline, 0);
+  assert.deepEqual(recipeAt(undone.entries, undone.cursor, undone.start), opened);
+});

@@ -15,7 +15,7 @@ export default async function ask(): Promise<void> {
   });
   if (!text) return;
 
-  // Finding a tool can take a moment (the first time, the text model loads and learns every tool's examples) and reading the settings
+  // Finding a tool can take a moment (the first time, the text model loads and learns every tool's assistant phrases) and reading the settings
   // asks the server, so the app's AI bar shows at once and its notice says what is being done while it works.
   const working = <T>(subText: string, detail: string, work: () => Promise<T>): Promise<T> => {
     setAiPendingNotice({ text: 'Working on it', subText, detail });
@@ -26,7 +26,7 @@ export default async function ask(): Promise<void> {
   for (const [index, step] of steps.entries()) {
     const which = steps.length > 1 ? `Step ${index + 1} of ${steps.length}: ` : '';
     const answer = await working(`${which}Finding the tool for it.`, step, () => assistant(step));
-    // Set, or no tool to offer at all (every tool is ranked, so only when none has examples).
+    // Set, or no tool to offer at all (every tool is ranked, so only when none has assistant phrases).
     if (answer.applied) continue;
     if (answer.matches.length === 0) return;
     // No tool does it (making someone older, answering a question): the photo is left as it is, and the closest tools are only offered,

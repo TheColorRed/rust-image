@@ -47,6 +47,9 @@ export const cropApplyRequested$ = cropApplyRequested.asObservable();
 /** The photo is to be cut to a shape at once ("make it square", from the assistant): the largest crop of that shape in the middle. */
 export const cropShapeRequested = new Subject<CropAspect>();
 export const cropShapeRequested$ = cropShapeRequested.asObservable();
+/** The photo is to be cropped to this found rectangle, in current-image pixels. */
+export const cropTargetRequested = new Subject<{ x: number; y: number; width: number; height: number }>();
+export const cropTargetRequested$ = cropTargetRequested.asObservable();
 /** The red-eye tool's Auto Removal button was pressed. */
 export const redEyeAutoRequested = new Subject<void>();
 export const redEyeAutoRequested$ = redEyeAutoRequested.asObservable();

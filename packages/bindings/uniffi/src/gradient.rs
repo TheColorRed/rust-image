@@ -105,10 +105,11 @@ impl Gradient {
 }
 
 /// An image of `width` x `height` pixels with a radial gradient: the first stop at the center and the last on the oval around
-/// it, and the last color beyond. The center and the radii are in pixels. On a GPU it is made only when its pixels are read.
+/// it, and the last color beyond. The center and the radii are in pixels, and `rotation` turns the oval clockwise in degrees. On a GPU it is made only when its pixels are read.
 #[uniffi::export]
 pub fn radial_gradient(
   width: u32, height: u32, gradient: Arc<Gradient>, center_x: f32, center_y: f32, radius_x: f32, radius_y: f32,
+  rotation: f32,
 ) -> Arc<Image> {
   Arc::new(Image::from_core(color::radial_gradient_deferred(
     width,
@@ -116,6 +117,7 @@ pub fn radial_gradient(
     &gradient.0,
     (center_x, center_y),
     (radius_x, radius_y),
+    rotation,
   )))
 }
 
@@ -143,7 +145,7 @@ mod tests {
   #[test]
   fn the_first_color_is_at_the_center_and_the_last_beyond_the_edge() {
     let gradient = Arc::new(Gradient::from_to(rgb(255, 0, 0), rgb(0, 0, 255)));
-    let image = radial_gradient(101, 101, gradient, 50.5, 50.5, 50.0, 50.0);
+    let image = radial_gradient(101, 101, gradient, 50.5, 50.5, 50.0, 50.0, 0.0);
     assert_eq!((image.width(), image.height()), (101, 101));
     assert_eq!(image.get_pixel(50, 50).unwrap()[0], 255);
     assert_eq!(image.get_pixel(0, 0).unwrap()[2], 255);

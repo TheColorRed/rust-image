@@ -24,7 +24,7 @@ function fixture({ box = { width: 320, height: 200 }, deferred = false, preloade
   /** The scale each applied control was told, in order. */
   const scales = [];
   /** The width each preload was asked for, and how many times the preloaded images were cleared. */
-  const preloads = { asked: [], cleared: 0 };
+  const preloads = { asked: [], cleared: 0, fullSizeReleased: 0 };
   /** An image that can be shrunk and copied, and that counts how often it is destroyed. */
   const image = (name, width = 4000, height = 3000) => {
     const self = {
@@ -114,6 +114,7 @@ function fixture({ box = { width: 320, height: 200 }, deferred = false, preloade
       preloadFor: (_control, width, source) => preloads.asked.push([width, source.name]),
       clearPreloads: () => preloads.cleared++,
       releasePreloads: () => preloads.cleared++,
+      releaseFullSizePreloads: () => preloads.fullSizeReleased++,
     },
     '@/src/lib/editor/editor-pictures': pictures,
     '@/src/lib/editor/editor-thumbnails': { buildControlThumbnails() {} },
@@ -274,6 +275,7 @@ test('flushing makes the full-size edit when it is out of date, and does nothing
   f.replay.flushFullReplay();
   assert.ok(f.session.currentImage.value, 'made at once');
   assert.equal(f.pending(), 0, 'and no second one is left waiting');
+  assert.equal(f.preloads.fullSizeReleased, 1, 'and the full-size masks it used are let go of afterwards');
   const made = f.session.currentImage.value;
   f.replay.flushFullReplay();
   assert.equal(f.session.currentImage.value, made, 'it is current, so nothing is made again');

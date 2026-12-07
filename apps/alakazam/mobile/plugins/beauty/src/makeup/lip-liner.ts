@@ -4,6 +4,7 @@ import { Mask, type MaskLike } from '@abra/core/mask';
 import {
   belongsTo,
   colorFromText,
+  combinedFromText,
   toolKey,
   derivedFor,
   owning,
@@ -13,6 +14,7 @@ import {
   type ToolContext,
 } from '@alakazam/sdk';
 import { lipBlend, lipSwatches, lipValues } from './lips';
+import { amountOf } from './makeup-from-text';
 import { MAKEUP_MODELS, makeupMasks } from './makeup-models';
 
 /** How wide the line is, as a fraction of the width of the mouth: the least (the Width slider's 0) and the most (its 1). */
@@ -82,7 +84,17 @@ export default function (): EditControl {
     defaultValue: [1 - 358 / 360, 0.4, 0.8, 0.8, 0.8],
     picker: ['hue', undefined, undefined, undefined, undefined],
     swatches: lipSwatches,
-    fromText: colorFromText({ slider: toolKey('slider-lip-liner'), description: 'the color of the lip liner', values: lipValues }),
+    fromText: combinedFromText(
+      colorFromText({
+        slider: toolKey('slider-lip-liner'),
+        description: 'the color of the lip liner',
+        values: lipValues,
+      }),
+      amountOf(toolKey('slider-lip-liner'))('width', 1, 'how thick the lip liner is'),
+      amountOf(toolKey('slider-lip-liner'))('strength', 2, 'how strong or opaque the lip liner is'),
+      amountOf(toolKey('slider-lip-liner'))('colorfulness', 3, 'how vivid the lip liner color is'),
+      amountOf(toolKey('slider-lip-liner'))('brightness', 4, 'how light the lip liner color is'),
+    ),
     // The AI finds the lips once, when the control opens; dragging only changes the line.
     preload: makeupMasks,
     layer: {

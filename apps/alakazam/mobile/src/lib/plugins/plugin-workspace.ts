@@ -3,6 +3,7 @@ import type { PickedImage } from '@/src/components/file-picker';
 import { pluginModules } from '@/src/lib/plugins/plugin-host';
 import { pluginInspectorApi, removePluginInspectorItems, type PluginInspectorItem } from '@/src/lib/plugins/plugin-inspector';
 import { autosavePluginProject, restorePluginProject, type PluginProjectRef } from '@/src/lib/plugins/plugin-project';
+import { actionTrace } from '@/src/lib/plugins/action-trace';
 import { runPluginScript } from '@/src/lib/plugins/plugin-script';
 import type { Project } from '@/src/lib/project/project-store';
 import {
@@ -90,8 +91,11 @@ export function openPluginWorkspace(workspace: PluginWorkspaceInfo, project: Plu
   try {
     // The controls a plugin adds while one of its exports runs are collected here, for the surface that export is for.
     let collecting: PluginInspectorItem[] | null = null;
+    actionTrace.since('the workspace began opening');
+    const source = readPluginScript(workspace.entryPath);
+    if (__DEV__) console.log(`[plugin] ${workspace.pluginId} ${workspace.id}: ${source.length} bytes of script, ${source.includes('the plugin began') || source.includes('rebuilding ') ? 'with' : 'without'} the collage step tracing`);
     module = runPluginScript(
-      readPluginScript(workspace.entryPath),
+      source,
       pluginModules(
         workspace.pluginId,
         events,
@@ -120,7 +124,18 @@ export function openPluginWorkspace(workspace: PluginWorkspaceInfo, project: Plu
           const name = `${surface}:${item.kind}:${item.label}`;
           const count = seen.get(name) ?? 0;
           seen.set(name, count + 1);
-          return { ...item, surface, key: `${name}:${count}` } as PluginInspectorItem;
+          // A change to a control is the start of what is timed, so it is named in the log as it happens.
+          const traced: Record<string, unknown> = { ...item, surface, key: `${name}:${count}` };
+          for (const handler of ['onChange', 'onPick'] as const) {
+            const original = (item as Record<string, unknown>)[handler];
+            if (typeof original === 'function') {
+              traced[handler] = (...args: unknown[]) => {
+                actionTrace.start(item.label, args[0]);
+                return (original as (...values: unknown[]) => unknown)(...args);
+              };
+            }
+          }
+          return traced as PluginInspectorItem;
         });
         collecting = null;
         pluginEditorItems.next([...pluginEditorItems.value.filter(item => item.surface !== surface), ...made]);
@@ -133,8 +148,12 @@ export function openPluginWorkspace(workspace: PluginWorkspaceInfo, project: Plu
       if (typeof script.previewCanvas !== 'function') return;
       const run = ++previewRun;
       pluginEditorBuilding.next(true);
+      // A rebuild nobody asked for with a control (the plugin finishing a slider, a project opening) is timed too.
+      if (!actionTrace.waiting()) actionTrace.start('(a rebuild the plugin asked for)');
+      actionTrace.note('the plugin began making the canvas');
       try {
         const made = await script.previewCanvas();
+        actionTrace.note('the plugin finished making the canvas');
         if (run !== previewRun || open === null) return;
         pluginEditorCanvas.next(made ?? null);
         pluginEditorPreviewError.next(null);
@@ -149,6 +168,7 @@ export function openPluginWorkspace(workspace: PluginWorkspaceInfo, project: Plu
       }
     };
 
+    actionTrace.since('the plugin script ran and its controls were made');
     open = {
       rebuild: () => {
         for (const surface of SURFACES) if (typeof script[surface.run] === 'function') makeControls(surface);

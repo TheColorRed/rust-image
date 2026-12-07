@@ -10,3 +10,6 @@ drawing = { workspace = true }
 
 [lib]
 crate-type = ["rlib"]
+
+[dev-dependencies]
+gpu = { path = "../gpu" }

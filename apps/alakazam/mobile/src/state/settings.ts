@@ -43,6 +43,10 @@ export const developerModeEnabled$ = developerModeEnabled.asObservable();
 export const skipPluginHashChecks = new BehaviorSubject(false);
 export const skipPluginHashChecks$ = skipPluginHashChecks.asObservable();
 
+/** Whether the editor's toolbar puts what is used most first. Off keeps the default order. */
+export const smartToolbarEnabled = new BehaviorSubject(true);
+export const smartToolbarEnabled$ = smartToolbarEnabled.asObservable();
+
 /** The stack sizes, in megabytes, the developer dialog offers for the image worker threads. */
 export const WORKER_STACK_CHOICES = [4, 8, 16, 32, 64];
 
@@ -71,6 +75,7 @@ const STORAGE_KEY = 'settings';
     if (['system', 'light', 'dark'].includes(saved.themePreference)) themePreference.next(saved.themePreference);
     if (typeof saved.developerModeEnabled === 'boolean') developerModeEnabled.next(saved.developerModeEnabled);
     if (typeof saved.skipPluginHashChecks === 'boolean') skipPluginHashChecks.next(saved.skipPluginHashChecks);
+    if (typeof saved.smartToolbarEnabled === 'boolean') smartToolbarEnabled.next(saved.smartToolbarEnabled);
   } catch (error) {
     warn('settings', 'could not read the saved settings:', error);
   }
@@ -80,11 +85,11 @@ const STORAGE_KEY = 'settings';
   devDebug('settings', 'AI model runs use', configureAiInference(), 'threads');
   workerStackInEffect.next(workerStackMegabytes.value);
   // Starts after the read, and skips the value it starts with, so the defaults never overwrite what was saved.
-  combineLatest([exportFormat$, exportQuality$, themePreference$, workerStackMegabytes$, developerModeEnabled$, skipPluginHashChecks$])
+  combineLatest([exportFormat$, exportQuality$, themePreference$, workerStackMegabytes$, developerModeEnabled$, skipPluginHashChecks$, smartToolbarEnabled$])
     .pipe(skip(1))
-    .subscribe(([format, quality, theme, stack, developerMode, skipHashes]) => {
+    .subscribe(([format, quality, theme, stack, developerMode, skipHashes, smartToolbar]) => {
       setWorkerStackMegabytes(stack);
-      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ exportFormat: format, exportQuality: quality, themePreference: theme, workerStackMegabytes: stack, developerModeEnabled: developerMode, skipPluginHashChecks: skipHashes })).catch(error =>
+      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ exportFormat: format, exportQuality: quality, themePreference: theme, workerStackMegabytes: stack, developerModeEnabled: developerMode, skipPluginHashChecks: skipHashes, smartToolbarEnabled: smartToolbar })).catch(error =>
         warn('settings', 'could not save the settings:', error),
       );
     });

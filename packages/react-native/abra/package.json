@@ -10,6 +10,7 @@
   "exports": {
     ".": "./index.ts",
     "./adjustments": "./entries/adjustments.ts",
+    "./ai": "./entries/ai.ts",
     "./animation": "./entries/animation.ts",
     "./beauty": "./entries/beauty.ts",
     "./blend": "./entries/blend.ts",
@@ -24,6 +25,7 @@
     "./mask": "./entries/mask.ts",
     "./sprites": "./entries/sprites.ts",
     "./table": "./entries/table.ts",
+    "./tile-store": "./entries/tile-store.ts",
     "./tools": "./entries/tools.ts",
     "./transform": "./entries/transform.ts",
     "./typography": "./entries/typography.ts"

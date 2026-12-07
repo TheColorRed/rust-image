@@ -292,7 +292,7 @@ mod tests {
       Arc::new(ColorStop::new(color(0, 0, 0, 255), 1.0)),
     ]));
     let reach = 50.5 * std::f32::consts::SQRT_2;
-    let edges = radial_gradient(101, 101, gradient, 50.5, 50.5, reach, reach);
+    let edges = radial_gradient(101, 101, gradient, 50.5, 50.5, reach, reach, 0.0);
     // As a tool writes it: blend the edges onto the photo, which is changed in place.
     blend(edges).apply(photo.clone());
     assert_eq!(photo.get_pixel(50, 50), Some(vec![200, 200, 200, 255]), "the middle is untouched");

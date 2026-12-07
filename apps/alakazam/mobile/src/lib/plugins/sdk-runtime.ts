@@ -21,6 +21,7 @@ import { warn } from '@/src/lib/log';
 import { cloud } from '@/src/lib/ai/cloud';
 import { askChoiceDialog, askTextDialog, type AskChoiceOptions, type AskTextOptions } from '@/src/state/plugin-dialogs';
 import { EDIT_SECTIONS, leafControls, sliderDefault, type EditControl, type ReadSettings } from '@/src/lib/project/edit-sections';
+import type { AssistantTarget, AssistantTargetSpec, FindResult } from '@alakazam/sdk';
 import { selectControlRequested } from '@/src/state/commands';
 import { flushFullReplay } from '@/src/lib/editor/editor-replay';
 import { saveOpenProject } from '@/src/lib/editor/editor-session';
@@ -37,11 +38,12 @@ import { currentImage, sessionPhase, sessionPhase$, setBusy } from '@/src/state/
 import { setToolAiModel, toolAiModelSelections } from '@/src/state/tool-ai-models';
 import { setToolMessage } from '@/src/state/tool-messages';
 import { AiModel, type AiModel as AiModelType } from '@abra/core';
-import { type CanvasLike, type LayerLike } from '@abra/core/canvas';
+import { ResizeTarget, type CanvasLike, type LayerLike } from '@abra/core/canvas';
 import { Color, type ColorLike } from '@abra/core/color';
 import { Brush, type BrushLike } from '@abra/core/drawing';
-import { type ImageLike } from '@abra/core/image';
-import { type MaskLike } from '@abra/core/mask';
+import { Image, type ImageLike } from '@abra/core/image';
+import { transform } from '@abra/core/transform';
+import { TransformAlgorithm, type MaskLike } from '@abra/core/mask';
 import { aiModelPath, runAiModelAsync, runAiModelGuidedAsync, type AbraImageLike } from '@alakazam/mobile';
 import Rand from 'rand-seed';
 import { errorMessage } from '@/src/lib/utils/error-message';
@@ -52,7 +54,7 @@ export { makeupMasks as faceMasks } from '@/src/lib/beauty/makeup-masks';
 export { derivedFor } from '@/src/lib/editor/editor-preloads';
 export { areaMask, areaSpots } from '@/src/lib/native/area-mask';
 export { owning, release } from '@/src/lib/native/native-handles';
-export { amountFromText, colorFromText } from '@/src/lib/project/edit-sections/from-text';
+export { amountFromText, colorFromText, combinedFromText } from '@/src/lib/project/edit-sections/from-text';
 export { swatchesOf } from '@/src/lib/project/edit-sections/swatches';
 export { setAiPendingNotice } from '@/src/state/ai-progress';
 export type { ControlScript, EditControl, SliderControl, ToolContext } from '@alakazam/sdk';
@@ -75,6 +77,75 @@ export const shuffled = (count: number, rand: Rand) => {
   }
   return order;
 };
+
+
+/** The most pictures being read at once, by every call of `readPictures` together. */
+const PICTURES_AT_ONCE = 4;
+let picturesBeingRead = 0;
+const waitingToRead: (() => void)[] = [];
+
+/**
+ * Reads pictures from files, `atOnce` at a time, so a long list never has every full-size picture in memory together. The reads are off the
+ * JavaScript thread. When `within` gives a picture a box (width, height), a picture bigger than that is shrunk in place, right after it is
+ * read and before the next one starts, to the smallest size that still covers the box with its own proportions; the full-size pixels are
+ * freed as it is shrunk. A path in the list twice is read once. Calls that overlap share one limit (`PICTURES_AT_ONCE`), and one whose `stop`
+ * says true reads no more. The caller releases the pictures; if any file fails, the others are released and the first error is thrown.
+ */
+export const readPictures = async (
+  paths: string[],
+  { atOnce = PICTURES_AT_ONCE, within, stop }: { atOnce?: number; within?: (path: string) => [number, number] | undefined; stop?: () => boolean } = {},
+) => {
+  const wanted = [...new Set(paths)];
+  const read = new Map<string, { picture: ImageLike; shrunk: boolean }>();
+  let next = 0;
+  const worker = async () => {
+    while (next < wanted.length && !stop?.()) {
+      const path = wanted[next++];
+      // A place that is given up goes straight to the next in line, so the count only drops when nobody waits.
+      if (picturesBeingRead >= PICTURES_AT_ONCE) await new Promise<void>(resolve => waitingToRead.push(resolve));
+      else picturesBeingRead++;
+      try {
+        if (stop?.()) return;
+        const picture = await Image.readAsync(path);
+        const entry = { picture, shrunk: false };
+        read.set(path, entry);
+        const box = within?.(path);
+        if (!box) continue;
+        const [width, height] = [picture.width(), picture.height()];
+        const fit = Math.max(box[0] / width, box[1] / height);
+        if (fit >= 1) continue;
+        // A resize reads a handful of pixels for each one it makes, so a big shrink is made by halves, each the mean of the pixels it replaces,
+        // and then the rest of the way. Straight to the end it would skip pixels, and a fine pattern would come out rough.
+        const sizes = [];
+        let share = 1;
+        while (fit / share < 0.5) sizes.push((share /= 2));
+        for (const size of [...sizes, fit]) {
+          const start = transform();
+          const target = start.withSize(ResizeTarget.Exact.new({ width: Math.max(1, Math.round(width * size)), height: Math.max(1, Math.round(height * size)) }));
+          const sized = target.withAlgorithm(size === fit ? TransformAlgorithm.Lanczos : TransformAlgorithm.Bilinear);
+          try {
+            await sized.applyAsync(picture as Image);
+          } finally {
+            release(start, target, sized);
+          }
+        }
+        entry.shrunk = true;
+      } finally {
+        const waiting = waitingToRead.shift();
+        if (waiting) waiting();
+        else picturesBeingRead--;
+      }
+    }
+  };
+  const done = await Promise.allSettled(Array.from({ length: Math.max(1, Math.min(atOnce, wanted.length)) }, worker));
+  const failed = done.find((each): each is PromiseRejectedResult => each.status === 'rejected');
+  if (failed) {
+    release(...[...read.values()].map(each => each.picture));
+    throw failed.reason;
+  }
+  return read;
+};
+
 
 /**
  * The width and height of a canvas, or null when there is none or it has been let go. A plugin lets the canvas it made before go as it makes
@@ -169,25 +240,57 @@ const openControl = (key: string): boolean => {
   return true;
 };
 
+/** Translates normalized find paths into the geometry a control expects, in pixels of the current image. */
+const targetIn = (spec: AssistantTargetSpec, locations: FindResult): AssistantTarget | undefined => {
+  const image = currentImage.value;
+  if (!image) return undefined;
+  const { width, height } = sizeOfImage(image) ?? { width: 0, height: 0 };
+  if (!width || !height) return undefined;
+  const paths = locations.map(location => location.path.map(([x, y]) => [x * width, y * height] as [number, number]));
+  if (spec.kind === 'mask') return { kind: 'mask', paths };
+  if (spec.kind === 'points') {
+    return {
+      kind: 'points',
+      points: locations.map((location, index) => {
+        const xs = paths[index].map(([x]) => x);
+        const ys = paths[index].map(([, y]) => y);
+        const bounds = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+        return {
+          x: location.center[0] * width,
+          y: location.center[1] * height,
+          radius: Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]) / 2,
+        };
+      }),
+    };
+  }
+  const xs = paths.flatMap(path => path.map(([x]) => x));
+  const ys = paths.flatMap(path => path.map(([, y]) => y));
+  const left = Math.min(...xs);
+  const top = Math.min(...ys);
+  return { kind: 'rect', rect: { x: left, y: top, width: Math.max(...xs) - left, height: Math.max(...ys) - top } };
+};
+
 export const app = {
   /**
    * Every control of the editor, the app's own and the plugins', for finding one from what a person typed. Each lists how a person might ask
-   * for it (`examples`) and the settings it takes from words (`settings`, from its `fromText`).
+   * for it (`assistantPhrases`) and the settings it takes from words (`settings`, from its `fromText`).
    */
   controls: {
-    /** The controls a person can find by typing: key, the name they see, examples, and the settings they take from words, if any. */
+    /** The controls a person can find by typing: key, name, assistant phrases, and settings they take from words, if any. */
     findable: () => findableControls(EDIT_SECTIONS),
     /**
      * Makes the edit `read` describes on the control `key` (its `fromText` says how) and shows the control, as if the person had set it:
      * one step to undo. An action that takes nothing from words is applied as it is (unless it is on already and taps would take it off).
      * False when there is no such control, it takes nothing from words, or `read` says nothing it can use.
      */
-    apply: async (key: string, read: ReadSettings): Promise<boolean> => {
+    apply: async (key: string, read: ReadSettings, locations?: FindResult): Promise<boolean> => {
       const control = locateControl(EDIT_SECTIONS, key)?.control;
       if (!control) return false;
       const fromText = fromTextOf(control);
+      const locationsReady = control.kind === 'tool' && control.assistantTarget && locations?.length;
       const edit =
         fromText?.edit(read, sliderKey => adjustments.value[sliderKey]) ??
+        (locationsReady ? { tool: control.key, answers: {} } : undefined) ??
         (control.kind === 'action' && !fromText && (control.repeatable || !appliedActions.value.includes(control.key))
           ? { actions: [control.key] }
           : undefined);
@@ -199,7 +302,8 @@ export const app = {
         if (tool?.kind !== 'tool' || !tool.onApply) return false;
         openControl(edit.tool);
         try {
-          await tool.onApply(edit.answers);
+          const target = tool.assistantTarget && locations?.length ? targetIn(tool.assistantTarget, locations) : undefined;
+          await tool.onApply({ ...edit.answers, ...(target ? { assistantTarget: target } : {}) });
         } catch (error) {
           warn('assistant', `${tool.label} did not run:`, errorMessage(error));
         }

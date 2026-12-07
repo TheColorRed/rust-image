@@ -1,7 +1,7 @@
 import { type EditablePhoto } from '@/src/lib/editor/edit-source';
 import { errorMessage } from '@/src/lib/utils/error-message';
 import { deleteMediaFromCache } from '@/src/lib/native/media-file';
-import { createProject, deleteProject, listProjects, writeProject, type Project } from '@/src/lib/project/project-store';
+import { createProject, deleteProject, duplicateProject, listProjects, writeProject, type Project } from '@/src/lib/project/project-store';
 import { Alert } from 'react-native';
 import { BehaviorSubject } from 'rxjs';
 
@@ -28,6 +28,25 @@ export async function addProject(photo: EditablePhoto): Promise<Project | undefi
 export async function addPluginProject(project: Project): Promise<void> {
   await writeProject(project);
   projects.next([...projects.value, project].sort(byLastModified));
+}
+
+/**
+ * Copies a saved project with all its edits, so one look can be kept while the editing goes on in the copy. The caller saves the open
+ * project first. It is named like a file manager would: "Photo copy", then "Photo copy 2". Returns the copy, or nothing if it failed.
+ */
+export async function copyProject(project: Project): Promise<Project | undefined> {
+  try {
+    // A copy of a copy is "Photo copy 2", not "Photo copy copy".
+    const base = project.name.replace(/ copy( \d+)?$/, '');
+    const taken = new Set(projects.value.map(existing => existing.name));
+    let name = `${base} copy`;
+    for (let number = 2; taken.has(name); number++) name = `${base} copy ${number}`;
+    const copy = await duplicateProject(project.id, name);
+    projects.next([...projects.value, copy].sort(byLastModified));
+    return copy;
+  } catch (error) {
+    Alert.alert('Could not make a copy', errorMessage(error));
+  }
 }
 
 /** Deletes the projects and takes them off the list. The photos they were made from are never touched. */

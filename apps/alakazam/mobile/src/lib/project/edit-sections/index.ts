@@ -8,7 +8,7 @@ import { type BlendMode } from '@abra/core/blend';
 import { type ImageLike } from '@abra/core/image';
 import { type MaskLike } from '@abra/core/mask';
 import { type AbraImageLike } from '@alakazam/mobile';
-import type { ReadSettings, TextSetting } from '@alakazam/sdk';
+import type { AssistantTargetSpec, ReadSettings, TextSetting } from '@alakazam/sdk';
 import { adjustments } from '@/src/lib/project/edit-sections/adjustments';
 import { blur } from '@/src/lib/project/edit-sections/blur';
 import { cleanup } from '@/src/lib/project/edit-sections/cleanup';
@@ -113,16 +113,18 @@ export type DataLike = ImageLike | MaskLike;
 export type Preloading = void | DataLike | DataLike[] | Record<string, DataLike>;
 
 /** What every kind of control can have besides its own settings. */
-export type ControlExamples = {
+export type AssistantControlFields = {
   /**
    * Ways a person might ask for the control in their own words, such as `make a gradient`, so the app can find it from what they type (with
    * the `text-embedding` model; the Find a tool plugin does the finding). Each idea once, in plain words, not the same request reworded. Phrase
    * some the way people ask ("make the whole photo black and white"), not only as names: the model weighs the shape of a sentence.
    * `tests/routing.test.cjs` checks that requests find their control. A plugin's controls get theirs from its `plugin.yml`.
    */
-  examples?: string[];
+  assistantPhrases?: string[];
   /** How the control takes its settings from what a person typed: "make the image brighter by 20%" sets Brightness to 20. */
   fromText?: FromText;
+  /** Visible image geometry the assistant finds before applying this control. */
+  assistantTarget?: AssistantTargetSpec;
   /** True for a control that sends the photo to a cloud service that costs money (Stability AI). The assistant prefers one on the device. */
   cloud?: boolean;
 };
@@ -159,7 +161,7 @@ export type FromText = {
  * array (`min: [, 1]`) takes the default for that setting. The control's committed
  * value is then an array with one number for each slider, and its `tool` gets that array whenever any one slider moves.
  */
-export type SliderControl<T = unknown> = ControlExamples & {
+export type SliderControl<T = unknown> = AssistantControlFields & {
   /** A slider control allows the user to select a value within a range by dragging a slider. */
   kind: 'slider';
   /** How to display multiple sliders: 'all' shows all sliders at once, 'tabulated' shows them in a table-like layout. */
@@ -299,7 +301,7 @@ export type SliderControl<T = unknown> = ControlExamples & {
 };
 
 /** A control that applies immediately on tap, with no parameters. */
-export type ActionControl = ControlExamples & {
+export type ActionControl = AssistantControlFields & {
   kind: 'action';
   key: string;
   label: string;
@@ -376,7 +378,7 @@ export type PhotoPanel = {
  * image effect. Unlike `ActionControl` it has no `apply`, since what it does isn't reusable across
  * controls — the screen dispatches on `key` to render and run the right one.
  */
-export type ToolControl<T = unknown> = ControlExamples & {
+export type ToolControl<T = unknown> = AssistantControlFields & {
   kind: 'tool';
   key: string;
   label: string;
@@ -406,7 +408,7 @@ export type ToolControl<T = unknown> = ControlExamples & {
  * A control that opens a row of controls of its own, one level down: tapping it replaces the section's row with these, with a
  * way back. The controls inside may be any kind, so a group may hold groups.
  */
-export type GroupControl = ControlExamples & {
+export type GroupControl = AssistantControlFields & {
   kind: 'group';
   key: string;
   label: string;
@@ -417,7 +419,7 @@ export type GroupControl = ControlExamples & {
  * A row of controls of mixed kinds (slider, action, picker, ...): each control is one tab of the row, shown the way a tabulated
  * slider's sliders are. Tapping a tab opens that control. Its controls are part of the section, so they are found by `leafControls`.
  */
-export type MixedControl = ControlExamples & {
+export type MixedControl = AssistantControlFields & {
   kind: 'mixed';
   key: string;
   label: string;
@@ -481,7 +483,7 @@ export type PickerItem = {
  * With `commitTo`, tapping an item saves its `value` as the value at `index` of the slider control with that key, after the
  * values the sliders already hold, and the marked item is the one whose value is saved.
  */
-export type PickerControl = ControlExamples & {
+export type PickerControl = AssistantControlFields & {
   kind: 'picker';
   key: string;
   label: string;

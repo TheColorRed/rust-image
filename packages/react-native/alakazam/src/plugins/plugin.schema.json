@@ -91,7 +91,7 @@
                   "properties": {
                     "path": { "$ref": "#/$defs/controlName" },
                     "entry": { "$ref": "#/$defs/filePath" },
-                    "examples": {
+                    "assistant_phrases": {
                       "description": "Ways a person might ask for the control in their own words, such as \"remove the person\", so the app can find it from what they type.",
                       "type": "array",
                       "items": { "type": "string", "minLength": 1 }

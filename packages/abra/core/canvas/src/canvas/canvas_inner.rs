@@ -5,16 +5,20 @@ use abra_core::Image;
 use abra_core::IntoNumber;
 use abra_core::Resolution;
 use abra_core::WriterOptions;
-use abra_core::image::recipe::lay_over;
+use abra_core::image::gpu::Hardware;
+use abra_core::image::recipe::{gpu_ready, lay_over, lay_over_placed};
+use abra_core::{Placement, placed_picture};
 use abra_core::layers::{MaskTexture, adjust, multiply_alpha};
 use abra_core::image::image_ext::*;
 use abra_core::writer;
 use mask::Mask;
-use abra_core::{ResizeTarget, Size, TransformAlgorithm, transform};
-use std::cell::Cell;
+use abra_core::{ResizeTarget, Size, TransformAlgorithm};
+use abra_core::trace;
+use std::time::Duration;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::Anchor;
 use crate::LayerEffects;
@@ -43,6 +47,41 @@ impl DirtyFlag {
 
   pub(crate) fn set(&self, p_value: bool) {
     self.0.store(p_value, Ordering::Release);
+  }
+}
+
+/// How many bytes of scaled and turned pictures canvases keep for their parents, at most, all together. See [`set_placed_pictures_limit`].
+static PLACED_LIMIT: AtomicUsize = AtomicUsize::new(768 * 1024 * 1024);
+/// How many bytes of them are kept now.
+static PLACED_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// Sets how many bytes of scaled and turned pictures canvases may keep, all together (768 MiB until it is set). A canvas that is scaled or
+/// turned inside its parent keeps the picture it made for the parent, so when the parent is composed again for a change somewhere else it is
+/// not scaled and turned again. A picture that does not fit in what is left is made again each time instead. 0 keeps none.
+pub fn set_placed_pictures_limit(p_bytes: usize) {
+  PLACED_LIMIT.store(p_bytes, Ordering::Relaxed);
+}
+
+/// What identifies a scaled and turned picture: the pixels it was made from, and the scale and the turn.
+#[derive(Clone, Copy, PartialEq)]
+struct PlacedKey {
+  version: u64,
+  scale: u32,
+  rotation: Option<u32>,
+}
+
+/// A canvas's picture as its parent draws it: scaled and turned, with where the canvas's middle is in it.
+struct PlacedPicture {
+  key: PlacedKey,
+  image: Image,
+  middle: (f32, f32),
+  /// Counted in `PLACED_BYTES` only when it was kept, and given back when it is dropped.
+  kept_bytes: AtomicUsize,
+}
+
+impl Drop for PlacedPicture {
+  fn drop(&mut self) {
+    PLACED_BYTES.fetch_sub(self.kept_bytes.load(Ordering::Relaxed), Ordering::Relaxed);
   }
 }
 
@@ -82,6 +121,9 @@ pub(crate) struct CanvasInner<'a> {
   /// A canvas that is left out is not brought up to date, and its changes do not make the parent compose again, until it is placed
   /// somewhere it shows.
   out_of_sight: Cell<bool>,
+  /// The picture the parent drew for this canvas last time (scaled and turned), kept while the canvas's pixels, scale and turn are the same, so
+  /// the parent composing again for a change elsewhere does not make it again. Only for a canvas that is scaled or turned.
+  placed: RefCell<Option<Arc<PlacedPicture>>>,
   /// The anchor point for positioning relative to the parent canvas.
   anchor: Option<Anchor>,
   /// The rotation in degrees for positioning within the parent canvas.
@@ -126,6 +168,7 @@ impl<'a> CanvasInner<'a> {
       placement_changed: Cell::new(false),
       out_of_sight: Cell::new(false),
       result_offset: Cell::new((0, 0)),
+      placed: RefCell::new(None),
       anchor: None,
       rotation: Cell::new(None),
       scale: Cell::new(1.0),
@@ -391,14 +434,18 @@ impl<'a> CanvasInner<'a> {
     if width == 0 || height == 0 {
       return;
     }
+    let _timing = trace::timing(Duration::from_millis(3), || {
+      format!("composing canvas \"{}\" {}x{} ({} canvases, {} layers in it)", self.name, width, height, self.canvases.len(), self.layers.len())
+    });
 
     // The mark is cleared before the layers are read, not after: a layer sets it without this canvas's lock, so a change made on another
     // thread while this runs sets it again and the next compose picks the change up. Cleared at the end, it would be lost.
     self.needs_recompose.set(false);
-    let mut canvas = Image::new(width, height);
-
     // First pass: Apply anchors and update the child canvases whose own picture is out of date. A child that was only placed
     // differently (turned, scaled, moved) keeps the picture it has, which is drawn into this one below.
+    // One after another, not side by side on rayon's workers: this canvas is locked while it composes, and a worker that waits for others takes
+    // up other work meanwhile, which can be another compose of this same canvas, and then it waits for a lock it holds itself.
+    let children_timing = trace::timing(Duration::from_millis(3), || format!("  the canvases inside \"{}\" made", self.name));
     for child_inner_rc in self.canvases.iter() {
       let mut child_inner = child_inner_rc.lock().unwrap();
       child_inner.apply_anchor_with_parent_dimensions(width as i32, height as i32);
@@ -415,8 +462,39 @@ impl<'a> CanvasInner<'a> {
       layer.lock().unwrap().prepare_for_composition(self.resolution);
     }
 
+    drop(children_timing);
+    // A canvas that is only one plain layer the size of the canvas, laid at its corner, is that layer's picture: it is used as it is, so a
+    // photo in its own canvas is not copied into a new picture, and the picture keeps the version it had, which the placed pictures and the
+    // GPU's uploads are kept by.
+    let whole_layer = if self.canvases.is_empty() && self.layers.len() == 1 && self.mask.is_none() {
+      let mut layer = self.layers[0].lock().unwrap();
+      let plain = layer.adjustment_type().is_none()
+        && layer.is_visible()
+        && layer.opacity() >= 1.0
+        && layer.blend_mode() == BlendMode::Normal
+        && layer.mask().is_none()
+        && !layer.has_effects()
+        && layer.dimensions::<u32>() == (width, height);
+      if plain {
+        let rendered = layer.apply_pending_effects();
+        layer.apply_anchor_with_canvas_dimensions(width as i32, height as i32);
+        (layer.position() == (0, 0) && rendered.dimensions::<u32>() == (width, height)).then_some(rendered)
+      } else {
+        None
+      }
+    } else {
+      None
+    };
     // Composite child canvases and local layers into the canvas (handles pass-through logic)
-    self.composite_into(&mut canvas, 0, 0, false);
+    let _blend_timing = trace::timing(Duration::from_millis(3), || format!("  the layers and canvases of \"{}\" blended", self.name));
+    let mut canvas = match whole_layer {
+      Some(picture) => (*picture).clone(),
+      None => {
+        let mut canvas = Image::new(width, height);
+        self.composite_into(&mut canvas, 0, 0, false);
+        canvas
+      }
+    };
     if let (Some(mask), Some(texture)) = (&self.mask, &self.mask_texture) {
       assert_eq!(mask.dimensions::<u32>(), canvas.dimensions::<u32>(), "mask must be the same size as the canvas");
       multiply_alpha(&mut canvas, texture);
@@ -471,51 +549,53 @@ impl<'a> CanvasInner<'a> {
         // Composite child's layers directly into `dest` with accumulated offsets
         child_inner.composite_into(p_dest, dest_x, dest_y, true);
       } else {
-        // Composite child's flattened result
-        let mut child_result = child_inner.get_result_image();
-        // The picture is the canvas's own pixels with the room its effects need round them (a shadow reaches past the edge), and
-        // `result_offset` is where the canvas's own top-left corner is in it. Scaling and turning are about the canvas's own middle,
-        // so that point is followed through them, and the picture is put where the middle of the canvas goes in the parent.
-        let (offset_x, offset_y) = child_inner.result_offset.get();
-        let (mut middle_x, mut middle_y) = (offset_x as f32 + child_width as f32 / 2.0, offset_y as f32 + child_height as f32 / 2.0);
-        // Scaled and turned from the canvas's own pixels each time it is composed, so changing the scale never loses quality, and about the
-        // middle of the canvas, so it grows and shrinks where it sits. `transform` picks the order: a shrink first, so the rotation does not
-        // skip pixels, and an enlargement together with the rotation, so the picture is resampled once.
-        let scale = child_inner.scale();
-        let rotation = child_inner.rotation();
-        let (before_width, before_height) = child_result.dimensions::<u32>();
-        // Every shrink is made with Lanczos, which looks at enough pixels to keep a shrunk photo smooth. The automatic choice uses
-        // bilinear for a shrink of less than half, which skips pixels and shows as a rough, pixelated picture.
-        let algorithm = if scale < 1.0 { TransformAlgorithm::Lanczos } else { TransformAlgorithm::Bicubic };
-        let mut change = transform().with_algorithm(algorithm);
-        if scale != 1.0 {
-          change = change.with_scale(scale);
-        }
-        if let Some(rotation_degrees) = rotation {
-          change = change.with_rotation(rotation_degrees);
-        }
-        change.apply(&mut child_result);
-        let (after_width, after_height) = child_result.dimensions::<u32>();
-        let (scaled_width, scaled_height) = if scale != 1.0 {
-          (((before_width as f32 * scale).round().max(1.0)), ((before_height as f32 * scale).round().max(1.0)))
-        } else {
-          (before_width as f32, before_height as f32)
-        };
-        middle_x *= scaled_width / before_width as f32;
-        middle_y *= scaled_height / before_height as f32;
-        if let Some(rotation_degrees) = rotation {
-          // The picture turned about its own middle and grew to hold its tilted corners, so the canvas's middle, which is not always the
-          // picture's middle, is carried round it.
-          let (across, down) = (middle_x - scaled_width / 2.0, middle_y - scaled_height / 2.0);
-          let (sin, cos) = rotation_degrees.to_radians().sin_cos();
-          middle_x = after_width as f32 / 2.0 + across * cos - down * sin;
-          middle_y = after_height as f32 / 2.0 + across * sin + down * cos;
-        }
-        let dest_x = (dest_x as f32 + child_width as f32 / 2.0 - middle_x).round() as i32;
-        let dest_y = (dest_y as f32 + child_height as f32 / 2.0 - middle_y).round() as i32;
+        // Composite child's flattened result. The picture is the canvas's own pixels with the room its effects need round them (a shadow
+        // reaches past the edge), and `result_offset` is where the canvas's own top-left corner is in it. Scaling and turning are about the
+        // canvas's own middle, so that point is followed through them, and the picture is put where the middle of the canvas goes in the parent.
+        let child_result = child_inner.get_result_image();
+        let (scale, rotation) = (child_inner.scale(), child_inner.rotation());
         let child_blend = child_inner.blend_mode();
         let child_opacity = child_inner.opacity();
-        lay_over(p_dest, &child_result, (dest_x, dest_y), child_blend, child_opacity);
+        let (offset_x, offset_y) = child_inner.result_offset.get();
+        let middle = (offset_x as f32 + child_width as f32 / 2.0, offset_y as f32 + child_height as f32 / 2.0);
+        // The picture as the parent draws it, made from the canvas's own pixels each time it is composed, so changing the scale never loses
+        // quality, kept while its pixels, scale and turn are the same, so the parent composing again for a change elsewhere does not make it again.
+        let placed_for = |p_scale: f32, p_rotation: Option<f32>| {
+          let key = PlacedKey { version: child_result.version(), scale: p_scale.to_bits(), rotation: p_rotation.map(f32::to_bits) };
+          let kept = child_inner.placed.borrow().as_ref().filter(|placed| placed.key == key).cloned();
+          kept.unwrap_or_else(|| {
+            let (picture, middle) = placed_picture(&child_result, middle, p_scale, p_rotation, Hardware::Auto);
+            let (after_width, after_height) = picture.dimensions::<u32>();
+            let made = Arc::new(PlacedPicture { key, image: picture, middle, kept_bytes: AtomicUsize::new(0) });
+            // Kept for the next time, if it fits in what canvases may keep. A canvas that is neither scaled nor turned has nothing to keep.
+            let bytes = after_width as usize * after_height as usize * 4;
+            if (p_scale != 1.0 || p_rotation.is_some()) && PLACED_BYTES.load(Ordering::Relaxed) + bytes <= PLACED_LIMIT.load(Ordering::Relaxed) {
+              PLACED_BYTES.fetch_add(bytes, Ordering::Relaxed);
+              made.kept_bytes.store(bytes, Ordering::Relaxed);
+              *child_inner.placed.borrow_mut() = Some(Arc::clone(&made));
+            } else {
+              *child_inner.placed.borrow_mut() = None;
+            }
+            made
+          })
+        };
+        let middle_in_base = (dest_x as f32 + child_width as f32 / 2.0, dest_y as f32 + child_height as f32 / 2.0);
+        if child_blend.shader_index().is_some() && gpu_ready() {
+          // With a GPU the parent's blend scales and turns the picture as it draws it, so a new scale or turn is only different numbers over
+          // the same pixels: nothing is resampled on the CPU, read back or uploaded again.
+          lay_over_placed(
+            p_dest,
+            &child_result,
+            Placement { middle_in_picture: middle, middle_in_base, scale, rotation: rotation.unwrap_or(0.0) },
+            child_blend,
+            child_opacity,
+          );
+        } else {
+          let placed = placed_for(scale, rotation);
+          let dest_x = (middle_in_base.0 - placed.middle.0).round() as i32;
+          let dest_y = (middle_in_base.1 - placed.middle.1).round() as i32;
+          lay_over(p_dest, &placed.image, (dest_x, dest_y), child_blend, child_opacity);
+        }
       }
     }
 

@@ -4,6 +4,9 @@
 struct Params {
   center: vec2<f32>,
   inverse_radius: vec2<f32>,
+  // The cosine and sine of the oval's clockwise turn.
+  turn: vec2<f32>,
+  pad: vec2<f32>,
 }
 
 @group(0) @binding(0) var input_tex: texture_2d<f32>;
@@ -28,7 +31,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
   let photo = window.origin + (vec2<f32>(f32(gid.x) + 0.5, f32(gid.y) + 0.5)) * window.scale;
-  let offset = (photo - params.center) * params.inverse_radius;
+  let away = photo - params.center;
+  // Along the oval's own axes.
+  let offset = vec2<f32>(away.x * params.turn.x + away.y * params.turn.y, away.y * params.turn.x - away.x * params.turn.y) * params.inverse_radius;
   let position = min(sqrt(dot(offset, offset)), 1.0);
   let last = i32(textureDimensions(lut_tex).x) - 1;
   let index = i32(floor(position * f32(last) + 0.5));

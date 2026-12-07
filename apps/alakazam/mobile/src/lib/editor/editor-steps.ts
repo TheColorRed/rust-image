@@ -10,6 +10,7 @@ import { personSelection } from '@/src/state/person-selection';
 import { editBaseImage } from '@/src/state/session';
 import { AbraImage, type AbraImageLike } from '@alakazam/mobile';
 import { building, release } from '@/src/lib/native/native-handles';
+import { releaseFullSizePreloads } from '@/src/lib/editor/editor-preloads';
 
 // The steps an edit is made of, in the order they run, and running them on an image.
 
@@ -184,10 +185,15 @@ export function appliedSteps({
 
 /** Renders a saved recipe onto a fresh copy of `base`, without touching the live edit state. The caller owns the result. */
 export function renderRecipe(base: AbraImage, recipe: ProjectRecipe): AbraImage {
-  return building(
-    () => base.clone() as AbraImage,
-    next => runSteps(next, appliedSteps({ recipe }), base),
-  );
+  try {
+    return building(
+      () => base.clone() as AbraImage,
+      next => runSteps(next, appliedSteps({ recipe }), base),
+    );
+  } finally {
+    // The full-size masks were only needed for this render: they are made again from the analysis (a resize) when the next one runs.
+    releaseFullSizePreloads();
+  }
 }
 
 /** The stable control identifiers that define a saved render-cache stack. */

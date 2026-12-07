@@ -82,6 +82,7 @@ type ProjectStoreModule = {
   listProjects(): Promise<string[]>;
   writeProject(id: string, json: string): Promise<void>;
   deleteProject(id: string): Promise<boolean>;
+  duplicateProject(id: string, name: string): Promise<string>;
 };
 
 const store = NativeModules.ProjectStore as ProjectStoreModule | undefined;
@@ -151,6 +152,13 @@ export async function listProjects(): Promise<Project[]> {
 /** Saves the project's name, edit recipe and final image's name. `dir` is not saved; the source image is never rewritten. */
 export async function writeProject({ dir: _dir, ...project }: Project): Promise<void> {
   return native().writeProject(project.id, JSON.stringify(project));
+}
+
+/** Copies a saved project, with all its edits, into a new project named `name`. The original is not changed. */
+export async function duplicateProject(id: string, name: string): Promise<Project> {
+  const duplicate = native().duplicateProject;
+  if (!duplicate) throw new Error('The installed app is older than this code. Rebuild it with npm run dev:android.');
+  return parseProject(await duplicate(id, name));
 }
 
 /** Deletes the project's folder. The photo it was made from is never touched. */

@@ -1,16 +1,18 @@
 import { BlendMode } from '@abra/core/blend';
-import {
-  colorFromText,
-  swatchesOf,
-  toolKey,
-  type EditControl,
-} from '@alakazam/sdk';
+import { colorFromText, combinedFromText, swatchesOf, toolKey, type EditControl } from '@alakazam/sdk';
 import { applyEyeMakeup } from './eye-makeup';
 import { faceColors } from './face-colors';
+import { colorSizeStrengthFromText } from './makeup-from-text';
 import { MAKEUP_MODELS, makeupMasks } from './makeup-models';
 
 /** How a color is laid on the sliders: its hue, and how vivid and how bright (Size and Strength are kept). */
-const colorValues = (hue: number, saturation: number, brightness: number) => [hue, undefined, undefined, saturation, brightness];
+const colorValues = (hue: number, saturation: number, brightness: number) => [
+  hue,
+  undefined,
+  undefined,
+  saturation,
+  brightness,
+];
 
 export default function (): EditControl {
   return {
@@ -28,7 +30,14 @@ export default function (): EditControl {
     defaultValue: [1 - 24 / 360, 1, 0.8, 0.8, 0.8],
     picker: ['hue', undefined, undefined, undefined, undefined],
     swatches: swatchesOf(faceColors, colorValues),
-    fromText: colorFromText({ slider: toolKey('slider-eyeshadow'), description: 'the color of the eyeshadow', values: colorValues }),
+    fromText: combinedFromText(
+      colorFromText({
+        slider: toolKey('slider-eyeshadow'),
+        description: 'the color of the eyeshadow',
+        values: colorValues,
+      }),
+      ...colorSizeStrengthFromText(toolKey('slider-eyeshadow'), 'eyeshadow'),
+    ),
     preload: makeupMasks,
     layer: {
       blend: BlendMode.Color,

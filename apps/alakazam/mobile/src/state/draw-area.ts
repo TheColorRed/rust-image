@@ -32,6 +32,8 @@ export interface AreaTarget {
   minShare?: number;
   /** The Clear button was pressed: the control empties its area. */
   onClear: () => void;
+  /** Lets a loop pick something from the photo (such as a color) instead of changing the area. It works even while `canDraw` is false. */
+  pick?: { label: string; hint: string; onPicked: (loop: DrawnPoint[]) => void };
   /** A loop was drawn, in the photo's pixels. The control starts its area over with it, adds it, or takes it away, as `mode` says. */
   onDrawn: (loop: DrawnPoint[], mode: DrawMode) => void;
   /** Called after a draw or clear action, so other parts of the control can react to shared area edits. */
@@ -68,5 +70,5 @@ export const areaTarget$ = areaTarget.asObservable();
 export const areaDrawKey = new BehaviorSubject<string | null>(null);
 export const areaDrawKey$ = areaDrawKey.asObservable();
 /** What a drawn loop does to the area being drawn. The Draw area, + and − buttons set it. */
-export const areaDrawMode = new BehaviorSubject<DrawMode>('new');
+export const areaDrawMode = new BehaviorSubject<DrawMode | 'pick'>('new');
 export const areaDrawMode$ = areaDrawMode.asObservable();

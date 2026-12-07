@@ -1,47 +1,61 @@
 $schema: https://alakazam-image-editor.s3.us-east-1.amazonaws.com/plugins/plugin.schema.json
 id: alakazam.ai-tools
 name: AI Tools
-version: 1.0.2
-description: "AI tools for the AI tab, run through the Alakazam API with Stability AI: make, erase, replace or recolor things, remove the background, and restyle a photo."
+version: 1.0.3
+description: "AI tools for the AI tab, run through the Alakazam API with Stability AI: erase, replace or recolor things, remove the background, and restyle a photo."
 
 contributes:
   controls:
     - root: AI
       items:
-        - path: Generate
-          entry: generate.js
-          examples:
-            - generate a new object
-            - add a hat on his head
-            - put a dog next to her
-            - draw a red umbrella
-            - add clouds to the sky
-            - put a boat on the water
-            - make a cat appear on the couch
-            - create something new in this spot
-            - add a rainbow in the sky
-            - give him a beard
-            - put sunglasses on her face
+        # Generate is turned off: what it added did not blend into the picture. Uncomment to bring it back.
+        # - path: Generate
+        #   entry: generate.js
+        #   assistant_phrases:
+        #     - generate a new object
+        #     - add a hat on his head
+        #     - put a dog next to her
+        #     - draw a red umbrella
+        #     - add clouds to the sky
+        #     - put a boat on the water
+        #     - make a cat appear on the couch
+        #     - create something new in this spot
+        #     - add a rainbow in the sky
+        #     - give him a beard
+        #     - put sunglasses on her face
+        #     - imagine
+        #     - add with ai
+        #     - make the scene include something that is not here
+        #     - add a realistic new object to this part of the photo
+        #     - create an extra thing that blends into the picture
         - path: Erase
           entry: erase.js
-          examples:
+          assistant_phrases:
             - erase a big area with AI
             - fill a large area with AI
             - erase and let AI fill in what was there
             - wipe out a whole section of the photo
             - AI erase
+            - magic eraser
+            - remove the photobomber
+            - erase something and rebuild the area behind it
+            - remove this large object with AI
+            - paint over a whole area with matching scenery
         - path: Replace
           entry: replace.js
-          examples:
+          assistant_phrases:
             - replace the car with a bike
             - swap the dog for a cat
             - turn the cup into a flower
             - change that thing into something else
             - put a different hat on him instead
             - exchange the chair for a sofa
+            - make the object in this area become a different object
+            - change the selected thing into something new
+            - swap one item for another without changing the rest
         - path: Recolor
           entry: recolor.js
-          examples:
+          assistant_phrases:
             - make the shirt blue
             - change the color of the car
             - recolor the dress
@@ -50,9 +64,12 @@ contributes:
             - make the jacket a different color
             - turn the flowers yellow
             - make the sky a different color
+            - change the selected object to a new color
+            - keep the shape but paint it another color
+            - recolor only this thing in the photo
         - path: Remove Background
           entry: remove-background.js
-          examples:
+          assistant_phrases:
             - remove the background
             - cut me out of the photo
             - make the background transparent
@@ -61,9 +78,15 @@ contributes:
             - put me on a plain background
             - erase the background behind the subject
             - background removal
+            - cut it out
+            - make a sticker
+            - transparent background
+            - cut the subject away from the scene
+            - remove everything behind the person
+            - isolate the subject with no background
         - path: Restyle
           entry: restyle.js
-          examples:
+          assistant_phrases:
             - make it look like a painting
             - turn the photo into a cartoon
             - anime style
@@ -72,39 +95,50 @@ contributes:
             - oil painting style
             - make it look like a pencil sketch
             - restyle the photo
+            - make it a painting
+            - redraw the whole photo in a different art style
+            - make this picture look hand painted
+            - convert the photo into stylized artwork
         - path: Sketch to Picture
           entry: sketch-to-picture.js
-          examples:
+          assistant_phrases:
             - turn my drawing into a photo
             - make my sketch real
             - draw something and make it a picture
             - make a doodle look realistic
             - sketch to image
             - turn lines I draw into a real picture
+            - make a finished image from my sketch
+            - turn a rough pencil drawing into something realistic
+            - color and complete this drawing as a photograph
         - path: Style from a Photo
           entry: style-from-photo.js
-          examples:
+          assistant_phrases:
             - use the style of another photo
             - make it look like this other picture
             - copy the look of a painting I have
             - match the style of a reference image
             - apply the colors and style from a different photo
             - style transfer
+            - copy the artistic look from my reference
+            - make this photo use another picture's colors and mood
+            - apply the visual style of the image I choose
+            - make my photo look like the one I took last summer
+            - copy the exact style of a second photo I supply
+            - use my reference picture's look instead of the current photo's look
 
 files:
-  - path: generate.js
-    sha256: 5ceb400879971859bf6767328dae87643d61716f7c899318a56ecb70ba8e9644
   - path: erase.js
-    sha256: c554631681d0d11e384f9549d45208a7ca78d58891f1e182939d74f76fb79b8b
+    sha256: dbd23e218f5aa8a8debe8ba5dffe653af2c6d3de91eeb885ba1969c719242770
   - path: replace.js
-    sha256: 5f2c890dadc5c97eacf8137874907510044b49758ef8f822054652069b2d940f
+    sha256: b838b15e95464ff84d8c50c5ddc5fa27f685bc93859a1f8857f633a0757c7580
   - path: recolor.js
-    sha256: 1a4a1262f5b7c391f43a0c256fa7bdbfe6a7ef76fd21303107e9f8cd96407af9
+    sha256: d8e9191ab111f3b4acabdc9dd88276eca3a6756c87e5dc9c5f97e1e3e9e4121c
   - path: remove-background.js
-    sha256: effc6f0338bb80d4bb4fd5821542c70db488e783504e2802183f36c8e55938da
+    sha256: fcbccd7a91fec9ff0a94c8133b15693e4b66bd249b72df5929afd94d7a516f26
   - path: restyle.js
-    sha256: ecf3fa653d1ef05ec5bb32f5322e07a5f82920f21d5868f574cca85e51a14c60
+    sha256: 3eefa0e425cab01732d416e733d659e0fe6ada1ea9579697a5247faa25936dcd
   - path: sketch-to-picture.js
-    sha256: de324495f22dcd04490be9cef5b4468e55405158ab47892744e2e366b39c8ddb
+    sha256: 082f21f4083040a0b2a86a2de9d3b238add38d8682495b533d8c27bcb0e421cc
   - path: style-from-photo.js
-    sha256: b4bf722b8a9dd2634be80962498eb51b5fb87efe9e24ee37a3351dc708351b1d
+    sha256: 7c220ed01ef664b6341f6ac75f3bef75f436133441f1ace36480df89e3e5d0b0

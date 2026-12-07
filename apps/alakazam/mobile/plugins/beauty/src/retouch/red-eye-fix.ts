@@ -15,7 +15,7 @@ import {
 } from '@abra/core/geometry';
 import { type Image as AbraPixels, type ImageLike } from '@abra/core/image';
 import { Mask, type MaskLike } from '@abra/core/mask';
-import { findFaces, app, owning } from '@alakazam/sdk';
+import { findFaces, app, owning, type AssistantTarget } from '@alakazam/sdk';
 import { MAKEUP_MODELS } from '../makeup/makeup-models';
 
 /** The AI models automatic red-eye removal needs, by role. Fixing an eye by tapping it needs none. */
@@ -233,6 +233,22 @@ export async function applyRedEyeChange(photo: ImageLike, change: RedEyeChange):
 export type RedEyeChange = { type: 'red-eye'; x: number; y: number } | { type: 'red-eye-auto' };
 
 export function applyRedEyeToEditor(value: unknown): Promise<boolean> {
+  const target = (value as { assistantTarget?: AssistantTarget } | undefined)?.assistantTarget;
+  if (target?.kind === 'points') {
+    return Promise.resolve(
+      app.editor.edit(photo => {
+        let changed = false;
+        for (const point of target.points) changed = fixRedEyeAt(photo, point.x, point.y) || changed;
+        return changed;
+      }),
+    ).then(async changed => {
+      if (changed) {
+        app.history.commitRetouch({ type: 'plugin-retouch', key: 'action-red-eye', spots: [] });
+        await app.history.save();
+      }
+      return changed;
+    });
+  }
   const change = value as RedEyeChange;
   if (!change || (change.type !== 'red-eye' && change.type !== 'red-eye-auto')) return Promise.resolve(false);
   return app.editor.edit(photo => applyRedEyeChange(photo, change));

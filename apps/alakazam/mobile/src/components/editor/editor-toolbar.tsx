@@ -1,4 +1,5 @@
 import Bug from 'lucide-react-native/icons/bug';
+import Copy from 'lucide-react-native/icons/copy';
 import CircleQuestionMark from 'lucide-react-native/icons/circle-question-mark';
 import Library from 'lucide-react-native/icons/library';
 import RotateCcw from 'lucide-react-native/icons/rotate-ccw';
@@ -19,10 +20,13 @@ import { type EditablePhoto } from '@/src/lib/editor/edit-source';
 import { resetEdits } from '@/src/lib/editor/editor-history';
 import { regenerateAiAnalyses } from '@/src/lib/ai/ai-analyses';
 import { aiProgress, aiProgress$ } from '@/src/state/ai-progress';
-import { saveEditedPhotoToGallery, shareEditedPhoto } from '@/src/lib/editor/editor-session';
+import { saveEditedPhotoToGallery, saveOpenProject, shareEditedPhoto } from '@/src/lib/editor/editor-session';
+import { openProject } from '@/src/state/project-session';
+import { copyProject } from '@/src/state/projects';
 import { ExportDialog, type ExportDialogItem } from '@/src/components/export-dialog';
 import type { ExportFormat } from '@/src/state/settings';
 import { errorMessage } from '@/src/lib/utils/error-message';
+import { warn } from '@/src/lib/log';
 import { editorPreview } from '@/src/lib/editor/editor-preview';
 import { useTheme } from '@/src/lib/ui/theme';
 import { closeRequested, closeRequested$ } from '@/src/state/commands';
@@ -67,6 +71,7 @@ export function EditorToolbar({ photo, onClose, title, rightActions }: EditorToo
   // The dialog that is open, if any. Only one can be, so it is one value and not a flag for each.
   const [dialog, setDialog] = useState<'save' | 'presets' | 'info' | 'developer' | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [copying, setCopying] = useState(false);
   const [barWidth, setBarWidth] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   // The plugins' buttons are read again when a plugin is installed, changed or removed.
@@ -107,6 +112,29 @@ export function EditorToolbar({ photo, onClose, title, rightActions }: EditorToo
                 .finally(() => setSharing(false));
             },
           },
+          ...(photo.project && !photo.project.plugin
+            ? [
+                {
+                  key: 'copy',
+                  label: 'Make a copy to keep editing',
+                  icon: Copy,
+                  disabled: copying,
+                  onPress: async () => {
+                    setCopying(true);
+                    try {
+                      // The copy is made from what is saved, so what is on screen is saved first.
+                      await saveOpenProject();
+                      const source = openProject.value ?? photo.project;
+                      const copy = source && (await copyProject(source));
+                      // The editor stays on this photo; the copy is in the project list with the edits as they are now.
+                      if (copy) Alert.alert('Copy saved', `"${copy.name}" is in your projects with the edits so far. You are still editing the original.`);
+                    } finally {
+                      setCopying(false);
+                    }
+                  },
+                },
+              ]
+            : []),
           { key: 'presets', label: 'Presets', icon: Library, onPress: () => setDialog('presets') },
           { key: 'info', label: 'Photo information', icon: CircleQuestionMark, onPress: () => setDialog('info') },
           // For when the AI got a face, the hair or a person wrong: everything it found for this photo is found again, for every tool.
@@ -148,7 +176,10 @@ export function EditorToolbar({ photo, onClose, title, rightActions }: EditorToo
     label: button.label,
     icon: lucideIcon(button.icon),
     onPress: () => {
-      button.press().catch(error => Alert.alert(`${button.label} did not work`, errorMessage(error)));
+      button.press().catch(error => {
+        warn('plugins', `${button.label} failed:`, error, error instanceof Error ? error.stack : undefined);
+        Alert.alert(`${button.label} did not work`, errorMessage(error));
+      });
     },
   }));
   // The room the row needs: the close button, then every button with the gap before it (what the screen passes in counts as one).

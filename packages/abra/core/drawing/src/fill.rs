@@ -9,7 +9,7 @@ use rayon::prelude::*;
 use crate::core::shader::gradient_path;
 use crate::shaders::fill_feather_shader::FillFeatherShader;
 use crate::shaders::image_shader::repeated_sample;
-use crate::{PolygonCoverage, Rasterizer, SampleGrid, SourceOverCompositor, shader_from_fill_with_path};
+use crate::{PolygonCoverage, Rasterizer, SampleGrid, Shader, SourceOverCompositor, shader_from_fill_with_path};
 
 /// Most points a shape is drawn from on the GPU. A shape with more is drawn on the CPU, so the shader's uniform buffer has a fixed
 /// size and costs a bounded amount per pixel.
@@ -48,6 +48,19 @@ pub struct GpuState {
   pub pending: bool,
 }
 
+/// A shader asked for where a pixel is in a shape's own coordinates, when the shape is drawn somewhere else on the image.
+struct Shifted {
+  inner: Box<dyn Shader + Send + Sync>,
+  dx: f32,
+  dy: f32,
+}
+
+impl Shader for Shifted {
+  fn shade(&self, p_x: f32, p_y: f32) -> (u8, u8, u8, u8) {
+    self.inner.shade(p_x - self.dx, p_y - self.dy)
+  }
+}
+
 /// A fill that has been described but not yet drawn. Create one with [`fill`], then either draw it into an existing
 /// image with [`FillArea::apply`] or get it as a new image with [`FillArea::to_image`] or `into()`.
 #[derive(Clone)]
@@ -68,6 +81,14 @@ pub trait FillTarget {
     None
   }
 
+  /// Rasterizes `p_fill` straight onto the target's own pixels and returns `true`, or returns `false` (the default) to have it made as an
+  /// image the size of its bounds and drawn with [`FillTarget::draw_fill`]. Drawing in place leaves out that image, which for a thin
+  /// slanted shape is mostly clear pixels that are made, and then composited, for nothing. [`FillArea::apply_on_cpu`] asks only for a
+  /// fill without a mask.
+  fn draw_fill_in_place(&mut self, _p_fill: &FillArea<'_>) -> bool {
+    false
+  }
+
   /// Draws `p_fill` with the GPU and returns `true`, or returns `false` (the default) to have it rasterized on the CPU and
   /// drawn with [`FillTarget::draw_fill`]. [`FillArea::apply`] asks only when the GPU is the cheaper way (see [`FillTarget::gpu_state`]).
   fn draw_fill_on_gpu(&mut self, _p_fill: &FillArea<'_>) -> bool {
@@ -79,6 +100,12 @@ impl FillTarget for Image {
   /// Composites the fill over the image, so the clear pixels around a shape leave what is under them as it was.
   fn draw_fill(&mut self, p_image: &Image, p_position: (i32, i32)) {
     abra_core::blend::blend(p_image).with_offset(PointF::new(p_position.0 as f32, p_position.1 as f32)).apply(self);
+  }
+
+  fn draw_fill_in_place(&mut self, p_fill: &FillArea<'_>) -> bool {
+    let (x, y) = p_fill.drawn_at();
+    p_fill.rasterize(self, (x as f32, y as f32));
+    true
   }
 
   fn gpu_state(&self) -> Option<GpuState> {
@@ -120,35 +147,7 @@ impl<'a> FillArea<'a> {
     }
 
     let mut image = Image::new(width as u32, height as u32);
-
-    // Flatten the path and translate to image-local coordinates
-    let tolerance = 0.5;
-    let flattened: Vec<PointF> =
-      area.path.flatten(tolerance).iter().map(|p| PointF::new(p.x - min_x, p.y - min_y)).collect();
-
-    // Build coverage mask
-    let coverage = PolygonCoverage::new(flattened.clone());
-
-    // Build shader from fill. If the gradient has no explicit direction, use the
-    // area bounding box to create a horizontal gradient path so the gradient
-    // is visible across the area.
-    let fallback_path = Some(Path::from(Area::rect((0.0, 0.0), (width, height))));
-    let mut shader = shader_from_fill_with_path(self.fill.clone(), fallback_path);
-    // Apply area feathering by wrapping the shader when area has feather set
-    if area.feather() > 0 {
-      // max_distance is in pixels
-      shader = Box::new(FillFeatherShader::new_from_flattened(shader, flattened.clone(), area.feather() as f32));
-    }
-
-    // Use source-over compositing
-    let compositor = SourceOverCompositor;
-
-    // Use anti-aliasing level from image
-    let sample_grid = SampleGrid::from_aa_level(image.anti_aliasing_level);
-
-    // Rasterize
-    let rasterizer = Rasterizer::new(&coverage, shader.as_ref(), &compositor, sample_grid);
-    rasterizer.rasterize(&mut image);
+    self.rasterize(&mut image, (0.0, 0.0));
 
     if let Some(mask) = &self.mask {
       assert_eq!(
@@ -164,6 +163,54 @@ impl<'a> FillArea<'a> {
     }
 
     image
+  }
+
+  /// Rasterizes the shape onto `p_image`, composited over what is there, with the top-left corner of the area's bounds at `p_origin`
+  /// (in pixels of `p_image`). Only the rows and the parts of rows the shape is in are looked at, and what falls off the image is left
+  /// out. A fill's mask is not applied (see [`FillArea::to_image`]).
+  fn rasterize(&self, p_image: &mut Image, p_origin: (f32, f32)) {
+    let area = &self.area;
+    let (min_x, min_y, max_x, max_y) = area.bounds().edges::<f32>();
+    let width = (max_x - min_x).ceil();
+    let height = (max_y - min_y).ceil();
+    if width <= 0.0 || height <= 0.0 {
+      return;
+    }
+
+    // Flatten the path and translate to coordinates local to the bounds
+    let tolerance = 0.5;
+    let flattened: Vec<PointF> =
+      area.path.flatten(tolerance).iter().map(|p| PointF::new(p.x - min_x, p.y - min_y)).collect();
+
+    // Build coverage mask, where the shape lies on the image
+    let coverage = PolygonCoverage::new(
+      flattened.iter().map(|p| PointF::new(p.x + p_origin.0, p.y + p_origin.1)).collect(),
+    );
+
+    // Build shader from fill. If the gradient has no explicit direction, use the
+    // area bounding box to create a horizontal gradient path so the gradient
+    // is visible across the area.
+    let fallback_path = Some(Path::from(Area::rect((0.0, 0.0), (width, height))));
+    let mut shader = shader_from_fill_with_path(self.fill.clone(), fallback_path);
+    // Apply area feathering by wrapping the shader when area has feather set
+    if area.feather() > 0 {
+      // max_distance is in pixels
+      shader = Box::new(FillFeatherShader::new_from_flattened(shader, flattened.clone(), area.feather() as f32));
+    }
+    // The shader works in the coordinates of the bounds, so it is asked for where a pixel is inside them.
+    if p_origin != (0.0, 0.0) {
+      shader = Box::new(Shifted { inner: shader, dx: p_origin.0, dy: p_origin.1 });
+    }
+
+    // Use source-over compositing
+    let compositor = SourceOverCompositor;
+
+    // Use anti-aliasing level from image
+    let sample_grid = SampleGrid::from_aa_level(p_image.anti_aliasing_level);
+
+    // Rasterize
+    let rasterizer = Rasterizer::new(&coverage, shader.as_ref(), &compositor, sample_grid);
+    rasterizer.rasterize(p_image);
   }
 
   /// Draws the filled area into the specified target, at the position set by [`FillArea::with_position`] or else where the area is.
@@ -223,6 +270,9 @@ impl<'a> FillArea<'a> {
 
   /// [`FillArea::apply`] always on the CPU, whatever the target and the hardware.
   pub fn apply_on_cpu(&self, p_target: &mut impl FillTarget) {
+    if self.mask.is_none() && p_target.draw_fill_in_place(self) {
+      return;
+    }
     let filled = self.to_image();
     p_target.draw_fill(&filled, self.drawn_at());
   }
@@ -625,7 +675,7 @@ mod gpu_tests {
 #[cfg(test)]
 mod fill_area_tests {
   use super::*;
-  use abra_core::{Channels, Color};
+  use abra_core::{Channels, Color, Gradient};
 
   #[test]
   fn a_repeating_image_is_tiled_on_the_repeating_axis_only() {
@@ -767,6 +817,45 @@ mod fill_area_tests {
   fn to_image_is_the_size_of_the_bounds() {
     let image = fill(Area::rect((4.0, 4.0), (3.0, 2.0)), Color::from_rgba(255, 0, 0, 255)).to_image();
     assert_eq!(image.dimensions::<u32>(), (3, 2));
+  }
+
+  /// The fill drawn straight onto the target, and drawn the long way (as an image of its bounds composited over the target).
+  fn in_place_and_through_an_image(fill: FillArea<'_>) -> (Image, Image) {
+    let background = || Image::new_from_color(60, 40, Color::from_rgba(20, 60, 200, 255));
+    let mut in_place = background();
+    fill.apply_on_cpu(&mut in_place);
+    let mut through_an_image = background();
+    through_an_image.draw_fill(&fill.to_image(), fill.drawn_at());
+    (in_place, through_an_image)
+  }
+
+  fn assert_alike(p_a: &Image, p_b: &Image) {
+    let most = p_a.rgba().iter().zip(p_b.rgba().iter()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    assert!(most <= 2, "the pixels differ by {most}");
+  }
+
+  #[test]
+  fn a_fill_drawn_in_place_gives_the_pixels_of_one_drawn_through_an_image() {
+    let slanted = || Area::from_points(&[[5.0, 3.5], [8.0, 3.5], [50.0, 36.5], [44.0, 36.5]]);
+    let translucent = Color::from_rgba(255, 40, 0, 160);
+    let (in_place, long_way) = in_place_and_through_an_image(fill(slanted(), translucent));
+    assert_alike(&in_place, &long_way);
+    // It is drawn: a pixel in the middle of the shape is no longer the background.
+    assert_ne!(in_place.get_pixel(26, 20), Some((20, 60, 200, 255)));
+
+    // Moved, so the shape starts somewhere other than where it was made, and partly off the image.
+    let (in_place, long_way) = in_place_and_through_an_image(fill(slanted(), translucent).with_position((30.0, 10.0)));
+    assert_alike(&in_place, &long_way);
+
+    // A gradient is worked out from where the pixel is in the shape, not on the image.
+    let gradient = Gradient::from_to(Color::from_rgba(255, 0, 0, 255), Color::from_rgba(0, 255, 0, 255));
+    let (in_place, long_way) = in_place_and_through_an_image(fill(slanted(), gradient.clone()).with_position((7.0, 2.0)));
+    assert_alike(&in_place, &long_way);
+
+    // Feathered edges are measured from the shape too.
+    let (in_place, long_way) =
+      in_place_and_through_an_image(fill(slanted().with_feather(4), Color::from_rgba(255, 255, 255, 255)).with_position((3.0, 1.0)));
+    assert_alike(&in_place, &long_way);
   }
 
   #[test]

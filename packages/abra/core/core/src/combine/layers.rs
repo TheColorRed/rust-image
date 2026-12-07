@@ -297,14 +297,18 @@ impl GpuProcessor for AlphaScale {
 /// `p_image` turned into a flat `p_color` shape with its outline (a shadow's shape): an alpha above `p_solid_above` becomes fully opaque and a lower one is
 /// kept. A picture that waits for the GPU when there is one, and is made now when there is not.
 pub fn silhouette(p_image: &Image, p_color: [u8; 3], p_solid_above: u8) -> Image {
-  let step = Silhouette { color: p_color, solid_above: p_solid_above, options: None };
   if gpu_ready() {
-    effect_applied(p_image, Arc::new(step))
+    effect_applied(p_image, Arc::new(Silhouette { color: p_color, solid_above: p_solid_above, options: None }))
   } else {
-    let mut result = p_image.clone();
-    step.cpu_processor(&mut result);
-    result
+    silhouette_on_cpu(p_image, p_color, p_solid_above)
   }
+}
+
+/// [`silhouette`] made now, by the CPU.
+pub(crate) fn silhouette_on_cpu(p_image: &Image, p_color: [u8; 3], p_solid_above: u8) -> Image {
+  let mut result = p_image.clone();
+  Silhouette { color: p_color, solid_above: p_solid_above, options: None }.cpu_processor(&mut result);
+  result
 }
 
 /// Multiplies the alpha of `p_image` by `p_factor`, in place, dropping the fraction. With a GPU it is one more step of the picture's chain.

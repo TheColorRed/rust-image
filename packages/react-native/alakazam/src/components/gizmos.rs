@@ -15,7 +15,11 @@ use abra::abra_core::{
   image::recipe::blended,
 };
 use abra::drawing::prelude::{Brush, StrokeLook, draw_area_fill, draw_area_stroke, stroke_overlay_deferred};
-use gpu_passes::strokes::{StrokeCanvas, StrokeStyle};
+use gpu_passes::{
+  Backdrop, PresentOptions,
+  strokes::{StrokeCanvas, StrokeStyle},
+  target::TextureFrame,
+};
 use vessel::prelude::*;
 
 use crate::components::{camera::Camera, frame_of, image_preview::ImagePreview};
@@ -178,7 +182,10 @@ impl GizmoList {
       canvas.draw(&segments, &StrokeStyle { radius: look.radius, edge: look.edge, color: look.color });
       *drawn = points.len();
     }
-    Some(RenderedFrame::Gpu(Arc::new(gpu_passes::target::TextureFrame::new(context, canvas.texture().clone()))))
+    // The gizmos sit above a separate photo view. Keep the same transparency when this target presents a CPU frame to clear them.
+    let present = PresentOptions::default().with_backdrop(Backdrop::None).with_outside([0.0; 4]);
+    let frame = TextureFrame::new(context, canvas.texture().clone()).with_present_options(present);
+    Some(RenderedFrame::Gpu(Arc::new(frame)))
   }
 }
 

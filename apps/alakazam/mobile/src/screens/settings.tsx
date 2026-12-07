@@ -13,6 +13,8 @@ import {
   developerModeEnabled$,
   skipPluginHashChecks,
   skipPluginHashChecks$,
+  smartToolbarEnabled,
+  smartToolbarEnabled$,
   workerStackInEffect,
   workerStackInEffect$,
   workerStackMegabytes,
@@ -43,6 +45,7 @@ export function SettingsScreen() {
   const stackInEffect = useObservable(workerStackInEffect$, workerStackInEffect.value);
   const developerMode = useObservable(developerModeEnabled$, developerModeEnabled.value);
   const skipHashes = useObservable(skipPluginHashChecks$, skipPluginHashChecks.value);
+  const smartToolbar = useObservable(smartToolbarEnabled$, smartToolbarEnabled.value);
   const iconRefs = useRef<Record<string, ElementRef<typeof Pressable> | null>>({});
   /** The setting whose tooltip is open and the window point just under its icon, or null. */
   const [tip, setTip] = useState<{ key: string; x: number; y: number } | null>(null);
@@ -251,11 +254,23 @@ export function SettingsScreen() {
         ))}
         <Text style={styles.cardTitle}>{CARD_TITLES.toolbar}</Text>
         <View style={styles.section}>
+          <View style={styles.toolbarHistoryRow}>
+            <View style={styles.toolbarHistoryCopy}>
+              <Text style={styles.sectionTitle}>Smart toolbar</Text>
+              <Text style={styles.tooltipText}>Put what you use most first, each time you open the app.</Text>
+            </View>
+            <Switch
+              accessibilityLabel="Smart toolbar"
+              value={smartToolbar}
+              onValueChange={enabled => smartToolbarEnabled.next(enabled)}
+              trackColor={{ true: colors.accent }}
+            />
+          </View>
           <View style={styles.setting}>
             <View style={styles.toolbarHistoryRow}>
               <View style={styles.toolbarHistoryCopy}>
                 <Text style={styles.sectionTitle}>Smart toolbar history</Text>
-                <Text style={styles.tooltipText}>The toolbar is ordered by what you use most.</Text>
+                <Text style={styles.tooltipText}>Forget what you have used.</Text>
               </View>
               <Pressable
                 accessibilityRole="button"

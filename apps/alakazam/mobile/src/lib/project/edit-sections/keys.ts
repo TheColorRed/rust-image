@@ -3,6 +3,8 @@
 export const BLEMISH_TOOL_KEY = 'action-blemish';
 export const RED_EYE_TOOL_KEY = 'action-red-eye';
 export const CROP_TOOL_KEY = 'action-crop';
+/** The focus blur, whose points are put on the photo while it is open. */
+export const FOCUS_BLUR_KEY = 'action-focus-blur';
 export const GRADIENT_KEY = 'overlay-gradient';
 /** The slider that holds the gradient's settings. It is what is open (focused) while the gradient is, and the handles on the photo show for it. */
 export const GRADIENT_SETTINGS_KEY = `${GRADIENT_KEY}-settings`;
@@ -19,3 +21,6 @@ export const SKIN_GROUP_KEY = 'group-skin';
 export const HAIR_GROUP_KEY = 'group-hair';
 export const HAIR_COLOR_KEY = 'slider-hair-color';
 export const TEETH_WHITENING_KEY = 'slider-teeth-whitening';
+export const VIGNETTE_KEY = 'action-vignette';
+/** The miniature look, whose sharp band is placed on the photo while it is open. */
+export const MINIATURE_KEY = 'action-miniature';

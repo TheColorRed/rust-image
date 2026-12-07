@@ -3,7 +3,7 @@ import { distinctUntilChanged, map } from 'rxjs/operators';
 import {
   BLEMISH_TOOL_KEY,
   CROP_TOOL_KEY,
-  GRADIENT_SETTINGS_KEY,
+  FOCUS_BLUR_KEY, GRADIENT_SETTINGS_KEY, MINIATURE_KEY, VIGNETTE_KEY,
   STRIPE_KEY,
   RED_EYE_TOOL_KEY,
   SKIN_EVEN_OUT_KEY,
@@ -67,6 +67,21 @@ export const isCropToolFocused$ = focusedControlKey$.pipe(
 export const pickerSubmenu = new BehaviorSubject<PickerItem | null>(null);
 export const pickerSubmenu$ = pickerSubmenu.asObservable();
 
+/** Whether the focus blur is open, which is when its points show on the photo and a tap adds one. */
+export const isFocusBlurFocused$ = focusedControlKey$.pipe(
+  map(key => key === FOCUS_BLUR_KEY),
+  distinctUntilChanged(),
+);
+/** Whether the vignette is open, which is when its oval shows on the photo. */
+export const isVignetteFocused$ = focusedControlKey$.pipe(
+  map(key => key === VIGNETTE_KEY),
+  distinctUntilChanged(),
+);
+/** Whether the miniature look is open, which is when its sharp band shows on the photo. */
+export const isMiniatureFocused$ = focusedControlKey$.pipe(
+  map(key => key === MINIATURE_KEY),
+  distinctUntilChanged(),
+);
 /** Whether the gradient overlay is open, which is when its two handles show on the photo. */
 export const isGradientFocused$ = focusedControlKey$.pipe(
   map(key => key === GRADIENT_SETTINGS_KEY),

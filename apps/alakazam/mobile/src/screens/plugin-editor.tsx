@@ -6,6 +6,7 @@ import { SelectionBar, useSelection } from '@/src/components/selection';
 import { WorkspacePreview } from '@/src/components/workspace-preview';
 import { cacheFileUri, shareImageFile, writeImageToGallery } from '@/src/lib/native/media-file';
 import { release } from '@/src/lib/native/native-handles';
+import { actionTrace } from '@/src/lib/plugins/action-trace';
 import { openPluginWorkspace, updatePluginFiles, type PluginWorkspaceInfo } from '@/src/lib/plugins/plugin-workspace';
 import { useTheme } from '@/src/lib/ui/theme';
 import { errorMessage } from '@/src/lib/utils/error-message';
@@ -48,6 +49,12 @@ export function PluginEditorScreen({
 }) {
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
+  // The first render of this screen is where opening is timed from.
+  const opening = useRef(false);
+  if (!opening.current) {
+    opening.current = true;
+    actionTrace.opened();
+  }
   const inspectorOpen = useObservable(pluginEditorInspectorOpen$, pluginEditorInspectorOpen.value);
   const hasInspector = useObservable(pluginEditorHasInspector$, pluginEditorHasInspector.value);
   const hasControls = useObservable(pluginEditorHasControls$, pluginEditorHasControls.value);

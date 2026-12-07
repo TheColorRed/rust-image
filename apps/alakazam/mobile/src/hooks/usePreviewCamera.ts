@@ -43,6 +43,35 @@ const blend = (from: Camera, to: Camera, share: number): Camera => ({
   scale: from.scale * Math.pow(to.scale / from.scale, share),
 });
 
+/** The size the photo is shown at when it is fitted whole into the box. */
+const fitSize = (shown: { width: number; height: number }, box: PreviewBox) => {
+  const fit = Math.min(box.width / shown.width, box.height / shown.height);
+  return { width: Math.max(1, shown.width * fit), height: Math.max(1, shown.height * fit) };
+};
+
+/** The camera a zoom and a pan (in pixels of the fitted photo) point at. */
+const cameraAt = (size: { width: number; height: number }, scale: number, translate: { x: number; y: number }): Camera => ({
+  x: 0.5 - translate.x / (scale * size.width),
+  y: 0.5 - translate.y / (scale * size.height),
+  scale,
+});
+
+/** The part of the photo (0 to 1) the box shows for a camera. */
+const viewportIn = (size: { width: number; height: number }, box: PreviewBox, { x, y, scale }: Camera): Viewport => {
+  const width = box.width / (scale * size.width);
+  const height = box.height / (scale * size.height);
+  return [x - width / 2, y - height / 2, width, height];
+};
+
+/**
+ * The part of a photo the box shows at a zoom and pan, for a view that has just been made: it can be given this before it is first drawn,
+ * so it starts where the camera is and does not show the whole photo stretched to the box until the camera is pushed to it.
+ */
+export const previewViewport = (shown: { width: number; height: number }, box: PreviewBox, scale: number, translate: { x: number; y: number }): Viewport => {
+  const size = fitSize(shown, box);
+  return viewportIn(size, box, cameraAt(size, scale, translate));
+};
+
 const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 const setViewports = (viewport: Viewport, baseView: ImagePreview | null) => {
@@ -89,18 +118,9 @@ export function usePreviewCamera({
     // The photo can be zoomed out until it is shown at 1% of its size. A tool that owns the zoom (the crop frame) keeps its own floor.
     previewRestFloor.next(Math.min(MIN_PREVIEW_ZOOM, MIN_SHOWN_SIZE / previewFit.value));
     if (!previewLimit.value) previewZoomFloor.next(previewRestFloor.value);
-    const size = { width: Math.max(1, shown.width * fit), height: Math.max(1, shown.height * fit) };
-    const cameraOf = (scale: number, translate: { x: number; y: number }): Camera => ({
-      x: 0.5 - translate.x / (scale * size.width),
-      y: 0.5 - translate.y / (scale * size.height),
-      scale,
-    });
-    // The part of the photo (0 to 1) the box shows.
-    const viewportOf = ({ x, y, scale }: Camera): Viewport => {
-      const width = box.width / (scale * size.width);
-      const height = box.height / (scale * size.height);
-      return [x - width / 2, y - height / 2, width, height];
-    };
+    const size = fitSize(shown, box);
+    const cameraOf = (scale: number, translate: { x: number; y: number }) => cameraAt(size, scale, translate);
+    const viewportOf = (camera: Camera) => viewportIn(size, box, camera);
     // The zoom and pan that put the camera there.
     const poseOf = ({ x, y, scale }: Camera) => ({ scale, x: -(x - 0.5) * scale * size.width, y: -(y - 0.5) * scale * size.height });
     const base = () => baseViewRef.current;

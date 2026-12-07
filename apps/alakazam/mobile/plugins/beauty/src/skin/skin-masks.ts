@@ -28,15 +28,6 @@ const PART_FADE = 0.12;
  */
 export const skinWithPartsEased = (skin: MaskLike, preloaded: Preloaded | undefined, keep: <T>(value: T) => T, parts: FaceParts): MaskLike => {
   if (!preloaded || Array.isArray(preloaded)) return skin;
-  // A mask of one value scales a part to its share; one is made for each share below 1 and reused, and a part taken off completely needs none.
-  const shares = new Map<number, MaskLike>();
-  const scaleTo = (share: number) => {
-    if (!shares.has(share)) {
-      const values = new Uint8Array(skin.width() * skin.height()).fill(Math.round(255 * share));
-      shares.set(share, keep(Mask.fromValues(skin.width(), skin.height(), values.buffer)));
-    }
-    return shares.get(share)!;
-  };
   let eased = skin;
   for (const [key, part] of Object.entries(preloaded)) {
     const share = Object.entries(parts).find(([start]) => key.startsWith(start))?.[1];
@@ -46,7 +37,7 @@ export const skinWithPartsEased = (skin: MaskLike, preloaded: Preloaded | undefi
     const blurred = keep((part as MaskLike).toImage());
     keep(gaussianBlur(bounds.width * PART_FADE)).apply(blurred);
     const faded = keep(Mask.fromImage(blurred));
-    eased = keep(eased.subtracted(share >= 1 ? faded : keep(faded.multiplied(scaleTo(share)))));
+    eased = keep(eased.subtracted(share >= 1 ? faded : keep(faded.multipliedBy(share))));
   }
   return eased;
 };

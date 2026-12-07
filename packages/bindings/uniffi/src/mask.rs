@@ -10,7 +10,7 @@ use std::sync::{Arc, RwLock};
 
 use abra::abra_core::{ColorStat, PointF, Rect, Size, TransformAlgorithm};
 use abra::mask::prelude as library;
-use abra::mask::prelude::{Blob, Falloff};
+use abra::mask::prelude::{Blob, ColumnSide, Falloff};
 
 use crate::{Area, Color, Fill, Image};
 
@@ -24,6 +24,13 @@ pub enum TransformAlgorithm {
   EdgeDirectNEDI,
   EdgeDirectEDI,
   Auto,
+}
+
+/// Which side of the covered pixels of a column to take.
+#[uniffi::remote(Enum)]
+pub enum ColumnSide {
+  Above,
+  Below,
 }
 
 /// How a `Blob` fades from its middle out to its edge.
@@ -198,6 +205,13 @@ impl Mask {
     self.0.read().unwrap().coverage(threshold)
   }
 
+  /// The part of the mask's frame on one side of the covered pixels of each column: from the lowest covered pixel down (`Below`) or from the
+  /// highest up (`Above`), `255` there and `0` elsewhere. A column with nothing covered takes the edge of the column to its left, and the
+  /// leading ones take the first that has one. `offset` moves the edge down (up when negative). Pixels above `threshold` are covered.
+  pub fn beyond_covered(&self, side: ColumnSide, threshold: u8, offset: i32) -> Arc<Mask> {
+    Arc::new(Self::from_core(self.0.read().unwrap().beyond_covered(side, threshold, offset)))
+  }
+
   /// A copy of the part of the mask inside a rectangle, clipped to the mask. When none of it is on the mask the result has
   /// no pixels.
   pub fn cropped(&self, rect: Rect) -> Arc<Mask> {
@@ -264,6 +278,18 @@ impl Mask {
   /// The two masks multiplied softly (`128` × `128` is `64`): keeps what both reach, such as the skin of one person.
   pub fn multiplied(&self, other: Arc<Mask>) -> Arc<Mask> {
     Arc::new(Self::from_core(self.0.read().unwrap().multiplied(&other.core())))
+  }
+
+  /// A copy of the mask, the library's `Mask::clone`. Cheap: the values are shared until one of the two changes. Named `clone`
+  /// in TypeScript, as `Image`'s is (the Rust name differs because `clone` on the `Arc` would hand back the same mask).
+  #[uniffi::method(name = "clone")]
+  pub fn duplicate(&self) -> Arc<Mask> {
+    Arc::new(Self::from_core(self.core()))
+  }
+
+  /// A copy of the mask with every value multiplied by `factor` (`0.5` is half as strong), held to `0` to `255`.
+  pub fn multiplied_by(&self, factor: f32) -> Arc<Mask> {
+    Arc::new(Self::from_core(self.0.read().unwrap().multiplied_by(factor)))
   }
 
   /// The strongest of the two masks at each pixel: everything either one reaches.

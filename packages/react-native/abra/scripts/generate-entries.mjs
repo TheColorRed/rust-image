@@ -7,7 +7,7 @@
 //
 // Run after the bindings are generated (the alakazam package's `build:android` does). Names that no file claims are listed and stay
 // in the root entry, `@abra/core`, only.
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -54,6 +54,8 @@ for (const file of readdirSync(rustDir).filter((name) => name.endsWith('.rs') &&
 }
 
 mkdirSync(entriesDir, { recursive: true });
+/** A module's name in TypeScript: the Rust file's name with dashes, as JavaScript paths are written (`tile_store.rs` is `tile-store`). */
+const entryName = (module) => module.replace(/_/g, '-');
 const written = [];
 for (const [module, names] of claimed) {
   if (names.length === 0) continue;
@@ -64,9 +66,26 @@ for (const [module, names] of claimed) {
     values.length ? `export { ${values.join(', ')} } from '${GENERATED_FROM}';` : '',
     types.length ? `export type { ${types.join(', ')} } from '${GENERATED_FROM}';` : '',
   ].filter(Boolean);
-  writeFileSync(path.join(entriesDir, `${module}.ts`), lines.join('\n') + '\n');
-  written.push(`${module} (${names.length})`);
+  writeFileSync(path.join(entriesDir, `${entryName(module)}.ts`), lines.join('\n') + '\n');
+  written.push(`${entryName(module)} (${names.length})`);
 }
+
+// An entry for a Rust file that is gone (a module that was removed) is deleted, so it cannot be imported by mistake.
+const entries = new Set([...claimed].filter(([, names]) => names.length).map(([module]) => entryName(module)));
+for (const file of readdirSync(entriesDir)) {
+  if (file.endsWith('.ts') && !entries.has(file.replace(/\.ts$/, ''))) rmSync(path.join(entriesDir, file));
+}
+
+// The package exports every entry, so a new library module can be imported as `@abra/core/<entry>` with no hand edit: Metro
+// only resolves the paths listed here. Written in the file's own line endings.
+const packagePath = path.join(root, 'package.json');
+const packageText = readFileSync(packagePath, 'utf8');
+const pkg = JSON.parse(packageText.replace(/^\uFEFF/, ''));
+pkg.exports = { '.': './index.ts', ...Object.fromEntries([...entries].sort().map((entry) => [`./${entry}`, `./entries/${entry}.ts`])) };
+const newline = packageText.includes('\r\n') ? '\r\n' : '\n';
+// The last line ends as it did, so a run that changes nothing leaves the file as it was.
+const ending = /\r?\n$/.test(packageText) ? '\n' : '';
+writeFileSync(packagePath, (JSON.stringify(pkg, null, 2) + ending).replace(/\n/g, newline));
 
 const unclaimed = [...exported.keys()].filter((name) => !owners.has(name));
 console.log(`abra entries: ${written.join(', ')}`);

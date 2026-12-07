@@ -109,7 +109,7 @@ fn apply_gaussian_blur(p_image: &mut Image, p_radius: u32) {
 
 #[derive(Clone)]
 pub struct GaussianBlur {
-  radius: u32,
+  pub(super) radius: u32,
   options: Options,
 }
 

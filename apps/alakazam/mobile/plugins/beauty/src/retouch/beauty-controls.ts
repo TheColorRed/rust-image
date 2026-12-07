@@ -7,7 +7,7 @@ import { gaussianBlur } from '@abra/core/filters';
 import { TransformAlgorithm } from '@abra/core/mask';
 import { transform } from '@abra/core/transform';
 import { RemoverShape, ShapePosition, Units, remover } from '@abra/core/tools';
-import type { EditControl } from '@alakazam/sdk';
+import type { AssistantTarget, EditControl } from '@alakazam/sdk';
 import {
   amountFromText,
   app,
@@ -341,24 +341,44 @@ export const beauty: { key: string; label: string; controls: EditControl[] } = {
         paint: (sheet, [whiten, brighten]: number[], context) => applyTeethWhitening(sheet, whiten, brighten, context),
       },
     },
-    { kind: 'tool', key: RED_EYE_TOOL_KEY, label: 'Red Eye', onApply: applyRedEyeToEditor },
+    {
+      kind: 'tool',
+      key: RED_EYE_TOOL_KEY,
+      label: 'Red Eye',
+      assistantTarget: { kind: 'points', description: 'every red pupil or eye with red-eye in the photo' },
+      onApply: applyRedEyeToEditor,
+    },
     {
       kind: 'tool',
       key: BLEMISH_TOOL_KEY,
       label: 'Blemish',
+      assistantTarget: { kind: 'points', description: 'each visible blemish, mole, spot, zit, pimple or small skin mark the person named' },
       onApply: value => {
-        const target = value as { x: number; y: number; radius: number } | undefined;
+        const requested = value as { x?: number; y?: number; radius?: number; assistantTarget?: AssistantTarget } | undefined;
+        const targets =
+          requested?.assistantTarget?.kind === 'points'
+            ? requested.assistantTarget.points
+            : typeof requested?.x === 'number' && typeof requested.y === 'number' && typeof requested.radius === 'number'
+              ? [requested as { x: number; y: number; radius: number }]
+              : [];
         const image = app.editor.currentImage();
-        if (!target || !image || !app.editor.hasHistory()) return;
+        if (targets.length === 0 || !image || !app.editor.hasHistory()) return;
         app.editor.flush();
         const photo = image.clone();
         try {
-          remover(RemoverShape.Circle.new(target.radius))
-            .withDistance(Units.Pixels.new(Math.max(Math.round(target.radius * 0.6), 3)))
-            .withPosition(ShapePosition.Point.new({ x: target.x, y: target.y }))
-            .apply(photo);
+          for (const target of targets) {
+            const radius = Math.max(3, target.radius);
+            remover(RemoverShape.Circle.new(radius))
+              .withDistance(Units.Pixels.new(Math.max(Math.round(radius * 0.6), 3)))
+              .withPosition(ShapePosition.Point.new({ x: target.x, y: target.y }))
+              .apply(photo);
+          }
           app.editor.replaceImage(image, photo);
-          app.history.commitRetouch({ type: 'blemish', ...target });
+          if (requested?.assistantTarget) {
+            app.history.commitRetouch({ type: 'plugin-retouch', key: BLEMISH_TOOL_KEY, spots: targets });
+          } else {
+            app.history.commitRetouch({ type: 'blemish', ...targets[0] });
+          }
           void app.history.save();
         } finally {
           release(photo);

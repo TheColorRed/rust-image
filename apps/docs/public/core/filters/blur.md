@@ -78,7 +78,7 @@ surface_blur(10, 20).with_step(3).apply(&mut image);
 
 ## Focus blur
 
-`focus_blur` keeps a focus geometry sharper while applying a Gaussian or lens blur outside it:
+`focus_blur` keeps one or more focus areas sharp while applying a Gaussian or lens blur outside them:
 
 ```rust
 use abra::filters::prelude::blur::{ApertureShape, FocusGeometry, FocusShape, focus_blur, lens_blur};
@@ -88,7 +88,7 @@ focus_blur().apply(&mut image);
 focus_blur()
   .with_shape(FocusShape::Horizontal)
   .with_blur(lens_blur(12).with_shape(ApertureShape::Octagon))
-  .with_geometry(FocusGeometry::new().with_center_y(0.6).with_radius(0.4).with_rotation(-10.0))
+  .with_geometries([FocusGeometry::new().with_center_y(0.6).with_radius(0.4).with_rotation(-10.0)])
   .apply(&mut image);
 ```
 
@@ -97,8 +97,9 @@ With no settings, the focus is a circle in the center and the rest of the image 
 | `FocusBlur` method               | Default             | Behavior                                  |
 | -------------------------------- | ------------------- | ----------------------------------------- |
 | `with_shape(FocusShape)`         | `Circle`            | `Circle`, `Square`, `Diamond`, `Horizontal` (band), or `Vertical` (band). |
+| `with_desaturation(f32)`         | `0.0`               | Takes color away outside the focus areas; `1.0` is gray. |
 | `with_blur(blur)`                | `gaussian_blur(25)` | A `gaussian_blur(..)` or `lens_blur(..)` builder, configured as usual. |
-| `with_geometry(FocusGeometry)`   | see below           | Where the focus sits and how its edge fades. |
+| `with_geometries([FocusGeometry])` | one, see below    | Where each focus area sits and how its edge fades. A pixel is as sharp as the area that keeps it sharpest says. |
 
 Distances in `FocusGeometry` are normalized so `1.0` is half of the image's shorter side.
 
@@ -111,8 +112,9 @@ Distances in `FocusGeometry` are normalized so `1.0` is half of the image's shor
 | `with_midpoint(f32)`     | `0.5`   | Where in the fade the blur reaches half strength. Lower blurs sooner.    |
 | `with_aspect_ratio(f32)` | `0.0`   | Flattens the shape vertically. Ignored by the band shapes.               |
 | `with_rotation(f32)`     | `0.0`   | Clockwise rotation in degrees, `-180.0..=180.0`.                         |
+| `with_strength(f32)`     | `1.0`   | Share of the full blur around this area. Blends gradually between areas.  |
 
-`with_options` still works: a mask is combined with the focus mask, and an area limits where the blur can land. Options set on the blur passed to `with_blur` are replaced by the focus mask.
+`with_options` still works: a mask or area limits where the blur lands. Options set on the blur passed to `with_blur` are ignored. A Gaussian blur changes its radius from pixel to pixel; a lens blur is mixed into the original by the same amounts.
 
 ## Lens blur
 

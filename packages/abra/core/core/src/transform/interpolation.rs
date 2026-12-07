@@ -28,7 +28,7 @@ pub enum Interpolation {
 
 impl Interpolation {
   /// The number the GPU samplers in sampling.wgsl are told the algorithm with.
-  pub(super) fn shader_mode(self) -> u32 {
+  pub(crate) fn shader_mode(self) -> u32 {
     match self {
       Interpolation::Nearest => 0,
       Interpolation::Bilinear => 1,

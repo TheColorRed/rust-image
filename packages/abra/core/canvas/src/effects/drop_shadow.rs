@@ -1,7 +1,8 @@
 use abra_core::blend::blend as blend_images;
 use abra_core::image::effect::deferred;
-use abra_core::image::recipe::{gpu_ready, lay_over};
-use abra_core::layers::{scale_alpha, silhouette};
+use abra_core::Placement;
+use abra_core::image::recipe::{gpu_ready, lay_over, lay_over_placed, lay_over_placed_shape, lay_over_shape};
+use abra_core::layers::scale_alpha;
 use abra_core::{BlendMode, Color, Fill, Image, PointF};
 
 use filters::Effect;
@@ -9,6 +10,11 @@ use filters::blur::gaussian_blur;
 use rayon::prelude::*;
 use std::sync::Arc;
 use std::time::Instant;
+
+/// How wide a blur is, in pixels, on the smaller picture a wide shadow is blurred on (see `apply_drop_shadow_with_offset`).
+const SMALL_BLUR_RADIUS: f32 = 4.0;
+/// How many times smaller than the picture the blur is made, at most.
+const MOST_SHRUNK_BLUR: u32 = 8;
 
 #[derive(Clone, Debug)]
 /// Options for configuring a drop shadow effect.
@@ -111,13 +117,30 @@ pub(crate) fn apply_drop_shadow_with_offset(p_image: Arc<Image>, p_options: &Dro
       Fill::Solid(color) => *color,
       _ => Color::black(),
     };
-    let shape = silhouette(original_image, [color.r, color.g, color.b], 128);
+    // The picture is used twice (its shape, and on top of its shadow). If it is still waiting for the GPU it is run once, and both uses read
+    // the result where it is (see `lay_over_shape` and `lay_over`), so it is never copied back to the CPU.
     let (offset_x, offset_y) = shadow_offset(p_options);
     let (padding_left, padding_top, canvas_width, canvas_height) = shadow_room(p_options, (width as u32, height as u32), (offset_x, offset_y));
     let mut composite = Image::new(canvas_width, canvas_height);
-    lay_over(&mut composite, &shape, (padding_left + offset_x, padding_top + offset_y), p_options.blend_mode, 1.0);
-    gaussian_blur(p_options.size).apply(deferred(&mut composite));
-    scale_alpha(&mut composite, p_options.opacity);
+    let ink = [color.r, color.g, color.b];
+    let (shadow_x, shadow_y) = (padding_left + offset_x, padding_top + offset_y);
+    // A soft shadow has no detail, so a wide blur is made on a picture that is that many times smaller (the blur is as wide there as it
+    // looks) and scaled back up as it is laid in, which costs a fraction of blurring the whole picture.
+    let shrink = ((p_options.size / SMALL_BLUR_RADIUS).floor() as u32).clamp(1, MOST_SHRUNK_BLUR);
+    if shrink > 1 {
+      let factor = shrink as f32;
+      let mut shadow = Image::new(canvas_width.div_ceil(shrink), canvas_height.div_ceil(shrink));
+      let shape_at = Placement { middle_in_picture: (0.0, 0.0), middle_in_base: (shadow_x as f32 / factor, shadow_y as f32 / factor), scale: 1.0 / factor, rotation: 0.0 };
+      lay_over_placed_shape(&mut shadow, original_image, shape_at, ink, 128, p_options.blend_mode, 1.0);
+      gaussian_blur((p_options.size / factor).max(1.0)).apply(deferred(&mut shadow));
+      scale_alpha(&mut shadow, p_options.opacity);
+      let back_up = Placement { middle_in_picture: (0.0, 0.0), middle_in_base: (0.0, 0.0), scale: factor, rotation: 0.0 };
+      lay_over_placed(&mut composite, &shadow, back_up, BlendMode::Normal, 1.0);
+    } else {
+      lay_over_shape(&mut composite, original_image, (shadow_x, shadow_y), ink, 128, p_options.blend_mode, 1.0);
+      gaussian_blur(p_options.size).apply(deferred(&mut composite));
+      scale_alpha(&mut composite, p_options.opacity);
+    }
     lay_over(&mut composite, original_image, (padding_left, padding_top), BlendMode::Normal, 1.0);
     return (Arc::new(composite), (padding_left, padding_top));
   }

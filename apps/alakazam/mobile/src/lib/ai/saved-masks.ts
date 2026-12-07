@@ -46,24 +46,20 @@ export const forgetAnalysisGroup = (group: string) => {
   if (preload) forgetAnalysis(preload);
 };
 
-type MaskSnapshot = { width: number; height: number; values: Uint8Array };
+type MaskSnapshot = MaskLike;
 
-/** Copies the mask data while its native handle is known to be alive. Background saves pause between files, so they must not keep
- * borrowed UniFFI handles across those pauses: model cleanup can destroy one before the next file is written. */
-const snapshotMask = (mask: MaskLike): MaskSnapshot => ({
-  width: mask.width(),
-  height: mask.height(),
-  values: new Uint8Array(mask.values()),
-});
+/** A native copy of the mask, owned by the save, made while the original is known to be alive. Background saves pause between files,
+ * and model cleanup can free the original meanwhile; the copy shares its values (nothing is copied into JavaScript) and is freed once
+ * it is written. */
+const snapshotMask = (mask: MaskLike): MaskSnapshot => mask.clone();
 
 /** Saves a snapshot as a gray image. The temporary native handles live only for this synchronous write. */
 const writeMask = (mask: MaskSnapshot, file: string) => {
-  const ownedMask = Mask.fromValues(mask.width, mask.height, mask.values.slice().buffer);
-  const image = ownedMask.toImage();
+  const image = mask.toImage();
   try {
     image.write(file, undefined);
   } finally {
-    release(image, ownedMask);
+    release(image, mask);
   }
 };
 
@@ -159,11 +155,17 @@ function* saveMasksSteps(project: Project): Generator<void, SavedMasks> {
     if (!valid) todo.splice(start);
     else groups.push(group);
   }
-  for (const [name, mask] of todo) {
-    const file = `mask-${masks.length}-${Date.now()}.webp`;
-    writeMask(mask, `${directory}/${file}`);
-    masks.push({ name, file });
-    yield;
+  try {
+    while (todo.length) {
+      const [name, mask] = todo.shift()!;
+      const file = `mask-${masks.length}-${Date.now()}.webp`;
+      writeMask(mask, `${directory}/${file}`);
+      masks.push({ name, file });
+      yield;
+    }
+  } finally {
+    // A save that stopped part of the way (the project closed) lets go of the copies it did not write.
+    release(...todo.map(([, mask]) => mask));
   }
   return {
     masks: masks.length === (project.masks?.length ?? 0) ? project.masks : masks,

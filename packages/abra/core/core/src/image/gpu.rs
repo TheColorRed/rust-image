@@ -9,7 +9,7 @@
 //! them is a separate crate.
 use std::sync::{Arc, RwLock};
 
-pub use gpu_passes::{GpuAux, GpuPass, GpuSession};
+pub use gpu_passes::{GpuAux, GpuPass, GpuSession, GpuTexture};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Hardware {
@@ -221,6 +221,31 @@ pub struct GpuProvider {
 
 static GPU_PROVIDER: RwLock<Option<GpuProvider>> = RwLock::new(None);
 
+/// Runs passes and keeps the result on the GPU, for a pass of another run to read, so a picture that is made by one chain and blended into
+/// another is never copied back to the CPU. It is registered with [`register_resident_provider`] by whoever runs the GPU, and without it the
+/// picture is read back and uploaded, which gives the same pixels.
+#[derive(Clone, Copy)]
+pub struct ResidentProvider {
+  /// Runs the passes of effects, in order, over `width * height` RGBA pixels, and returns the result as a picture on the GPU. `None` for
+  /// the pixels starts from a blank image (every pixel transparent black), which is made on the GPU and not uploaded.
+  pub run: fn(p_effects: &[Vec<GpuPass>], p_width: u32, p_height: u32, p_pixels: Option<&[u8]>) -> Result<GpuTexture, String>,
+  /// Puts `width * height` RGBA pixels on the GPU as a picture, so many chains can blend it in with one upload.
+  pub upload: fn(p_width: u32, p_height: u32, p_pixels: &[u8]) -> Result<GpuTexture, String>,
+}
+
+static RESIDENT_PROVIDER: RwLock<Option<ResidentProvider>> = RwLock::new(None);
+
+/// Register the provider that keeps results on the GPU. Replaces any previously registered one.
+pub fn register_resident_provider(p_provider: ResidentProvider) {
+  *RESIDENT_PROVIDER.write().unwrap() = Some(p_provider);
+}
+
+/// The provider that keeps results on the GPU, when the GPU is ready and allowed (see [`ready_gpu_provider`]) and one is registered.
+pub fn ready_resident_provider() -> Option<ResidentProvider> {
+  ready_gpu_provider(Hardware::Auto)?;
+  *RESIDENT_PROVIDER.read().unwrap()
+}
+
 /// The GPU provider is global, so tests that register or clear one must hold this, or they change it under each other.
 #[doc(hidden)]
 pub static GPU_PROVIDER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -228,11 +253,14 @@ pub static GPU_PROVIDER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Register the GPU provider. Replaces any previously registered provider.
 pub fn register_gpu_provider(p_provider: GpuProvider) {
   *GPU_PROVIDER.write().unwrap() = Some(p_provider);
+  // What keeps results on the GPU belongs to the provider that was there: the new one registers its own (see [`register_resident_provider`]).
+  *RESIDENT_PROVIDER.write().unwrap() = None;
 }
 
 /// Clear the registered GPU provider (used in tests or to disable GPU at runtime).
 pub fn clear_gpu_provider() {
   *GPU_PROVIDER.write().unwrap() = None;
+  *RESIDENT_PROVIDER.write().unwrap() = None;
 }
 
 /// Warm-ups waiting for the GPU: each makes the passes of a tiny effect, whose shader is compiled by running them once.

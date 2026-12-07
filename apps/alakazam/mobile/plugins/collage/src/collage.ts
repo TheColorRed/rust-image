@@ -1,8 +1,8 @@
 import { Canvas, DropShadow, LayerEffects, type CanvasLike, type LayerLike } from '@abra/core/canvas';
 import { Color, type ColorLike } from '@abra/core/color';
 import { quadCorners } from '@abra/core/geometry';
-import { Image, ImageLike } from '@abra/core/image';
-import { app, inspector, release, seededRandom, type PickedFile } from '@alakazam/sdk';
+import { Image, ImageLike, flatColor } from '@abra/core/image';
+import { app, inspector, readPictures, release, seededRandom, type PickedFile } from '@alakazam/sdk';
 import { autoLayoutStyle } from './styles/auto-layout';
 import { gridStyle } from './styles/grid';
 import { layeredGridStyle } from './styles/layered-grid';
@@ -19,15 +19,24 @@ let builtFrom = '';
 let canvas: CanvasLike | null = null;
 /** The pictures read so far, by path, kept between builds so a change to the frame, the shadow or the layout does not read them again. A picture is let go when it is no longer picked. */
 const photoCache = new Map<string, Image | ImageLike>();
+/** The box (width, height) a cached picture was shrunk to cover, by path. A picture not in it is still the size it was read at, so there is nothing to read again. */
+const shrunkTo = new Map<string, [number, number]>();
+/** A picture is kept no bigger than this share of the collage's width and height, unless the biggest cell that shows it needs more (see `previewCanvas`). */
+const MAX_PHOTO_SHARE = 0.25;
 /** Numbers each build, so one that finishes after a newer one started, or after the workspace closed, is known to be out of date. */
 let building = 0;
 /** The cells of the canvas, which the rotation turns. */
 let cells: CanvasLike[] = [];
+/** The width and height of each cell, which its shadow is sized by (and which a shadow put on later is sized by too). */
+let cellSizes: [number, number][] = [];
+/** Whether the cells have a shadow now. Turning it on or off is done on the cells that are there, and does not make them again. */
+let builtShadow = false;
 let rotation: [number, number] = [0, 0];
 let scale: [number, number] = [1, 1];
 /** The scale the cells were made at, so a drag of the slider can stretch them by the difference until they are made again. */
 let builtScale: [number, number] = [1, 1];
-let imageSize: [number, number] = [1024, 1024];
+/** The size of the collage, 12 megapixels (4000 by 3000) unless it is changed, which is the size of a photo from a phone. */
+let imageSize: [number, number] = [4000, 3000];
 /** The size of the canvas that is showing, which is `imageSize` unless the style trimmed the empty edges off it. */
 let canvasSize: [number, number] = imageSize;
 /** Whether a style that can trim makes the collage only as big as its cells, with no empty edges. */
@@ -44,9 +53,28 @@ const FRAMES: Record<string, { side: number; bottom: number } | undefined> = {
 let frame = 'None';
 /** Drops a shadow under each cell. */
 let shadow = false;
+/** Writes a line of timing output to the log, in a development build of the app only. */
+const log = (line: string) => {
+  if ((globalThis as { __DEV__?: boolean }).__DEV__) console.log(line);
+};
 /** How far the shadow falls from its cell and how soft it is, as a share of the shorter side of the cell. */
 const SHADOW_DISTANCE = 0.02;
 const SHADOW_SIZE = 0.03;
+
+/** Puts a shadow under a cell of `width` by `height`, or takes it away. Used when the cell is made, and when the Shadow control changes the cells that are there. */
+const setShadow = (cell: CanvasLike, [width, height]: [number, number], on: boolean) => {
+  const none = new LayerEffects();
+  if (!on) {
+    cell.setEffects(none);
+    release(none);
+    return;
+  }
+  const reach = Math.min(width, height);
+  const drop = new DropShadow().withDistance(reach * SHADOW_DISTANCE).withSize(reach * SHADOW_SIZE);
+  const effects = none.withDropShadow(drop);
+  cell.setEffects(effects);
+  release(drop, none, effects);
+};
 
 /** The words written over the collage, in a font downloaded on the Fonts screen, or 'None' for no font. */
 let caption = '';
@@ -126,6 +154,11 @@ const photoViews = new Map<string, PhotoView>();
 /** `pan` is how far the picture is moved from the middle of its frame, in pixels of the frame. */
 type PhotoView = { zoom: number; turn: number; pan?: [number, number] };
 const MAX_ZOOM = 4;
+/**
+ * How many times the size of its cell each cell's picture has to be, by the cell's name in `captionKeys`: 1, 2 or 4, the most its zoom has asked
+ * for. It only grows, in steps, so a picture is read again once or twice as a cell is zoomed and not after every pinch.
+ */
+const detail = new Map<string, number>();
 /** The picture in each cell's frame (the canvas the zoom, turn and move are set on) and the size of the frame. */
 let views: { picture: CanvasLike; width: number; height: number }[] = [];
 
@@ -502,7 +535,7 @@ const mainInspector = () => {
     toggle('Shadow', {
       value: shadow,
       onChange: value => {
-        // A shadow is part of each cell, so the cells are made again, which `previewCanvas` does when the editor runs it again.
+        // The shadow is put on, or taken off, the cells that are there, which `previewCanvas` does when the editor runs it again.
         shadow = value;
       },
     });
@@ -563,7 +596,10 @@ const free = () => {
     ...photoCache.values(),
   );
   photoCache.clear();
+  shrunkTo.clear();
   views = [];
+  cellSizes = [];
+  builtShadow = false;
   textLayer = null;
   strips = [];
   sources = [];
@@ -586,6 +622,11 @@ const free = () => {
  * one is ready.
  */
 export const previewCanvas = async () => {
+  for (const [slot, { zoom, turn }] of photoViews) {
+    // A turned picture is drawn bigger too, so that it still covers its frame.
+    const wanted = Math.max(zoom, turn === 0 ? 1 : 2);
+    detail.set(slot, Math.max(detail.get(slot) ?? 1, wanted > 2 ? 4 : wanted > 1 ? 2 : 1));
+  }
   const key = [
     style.name,
     style.key(),
@@ -593,14 +634,24 @@ export const previewCanvas = async () => {
     style.trims && trimEdges,
     style.scales ? scale.join('x') : '',
     frame,
-    shadow && style.shadows !== false,
     [...swaps].map(([slot, uri]) => `${slot}>${uri}`).join(','),
+    [...detail].flatMap(([slot, times]) => (times > 1 ? [`${slot}*${times}`] : [])).join(','),
     ...collageImages.map(file => file.uri),
   ].join('\n');
   if (key === builtFrom) {
-    // Only the words may have changed.
+    // A build for something that has been changed back is still waiting for its pictures: it must not finish and take this canvas's place.
+    building++;
+    // Only the words, or whether the cells have a shadow, may have changed. A shadow is put on (or taken off) the cells that are there: their
+    // cards and pictures stay as they are, on the GPU, and only the shadows are made.
+    const wordsStarted = Date.now();
+    const wantShadow = shadow && style.shadows !== false;
+    if (wantShadow !== builtShadow) {
+      cells.forEach((cell, at) => setShadow(cell, cellSizes[at], wantShadow));
+      builtShadow = wantShadow;
+    }
     writeCaption();
     writeStrips();
+    log(`[collage] nothing to rebuild, words and shadow only: ${Date.now() - wordsStarted} ms`);
     return canvas;
   }
   if (!collageImages.length) {
@@ -609,26 +660,46 @@ export const previewCanvas = async () => {
   }
 
   const build = ++building;
-  /** Reads the pictures that are not read yet, off the JavaScript thread. False when something newer started meanwhile or the workspace closed, and the newer build reads what it is missing. */
-  const load = async (wanted: string[]) => {
-    const read = await Promise.all(
-      wanted.filter(path => !photoCache.has(path)).map(async path => [path, await Image.readAsync(path)] as const),
+  // Where the time of a rebuild goes, one line per step, in logcat (tag ReactNativeJS).
+  const started = Date.now();
+  let last = started;
+  const lap = (what: string) => {
+    const now = Date.now();
+    log(`[collage] ${what}: ${now - last} ms (${now - started} ms in all)`);
+    last = now;
+  };
+  log(`[collage] rebuilding ${collageImages.length} pictures, ${style.name}, ${imageSize.join('x')}, frame ${frame}, shadow ${shadow}`);
+  /**
+   * Reads the pictures that are not read yet, a few at a time and off the JavaScript thread, each shrunk to cover the box `within` gives
+   * as it is read, so the full-size pixels are let go at once. False when something newer started meanwhile or the workspace closed, and
+   * the newer build reads what it is missing.
+   */
+  const load = async (wanted: string[], within: (path: string) => [number, number]) => {
+    const read = await readPictures(
+      wanted.filter(path => !photoCache.has(path)),
+      { within, stop: () => build !== building },
     );
     if (build !== building) {
-      release(...read.map(([, photo]) => photo));
+      release(...[...read.values()].map(each => each.picture));
       return false;
     }
-    read.forEach(([path, photo]) => photoCache.set(path, photo));
+    read.forEach(({ picture, shrunk }, path) => {
+      photoCache.set(path, picture);
+      if (shrunk) shrunkTo.set(path, within(path));
+    });
     return true;
   };
+  // Until the layout is made the cells' sizes are not known, so a picture is kept at the share of the collage it is never shown smaller than.
+  const floor: [number, number] = [imageSize[0] * MAX_PHOTO_SHARE, imageSize[1] * MAX_PHOTO_SHARE];
   // A style that lays the pictures out by their proportions needs them all read first.
   let shapes: number[] = [];
   if (style.needsShapes) {
-    if (!(await load(collageImages.map(file => toPath(file.uri))))) return canvas;
+    if (!(await load(collageImages.map(file => toPath(file.uri)), () => floor))) return canvas;
     shapes = collageImages.map(file => {
       const photo = photoCache.get(toPath(file.uri))!;
       return photo.width() / photo.height();
     });
+    lap('pictures read for the layout');
   }
   // A style whose places touch gives every cell one border width, taken from the size of an average cell, and is told it so it can leave
   // room for the borders in the places it makes.
@@ -651,6 +722,7 @@ export const previewCanvas = async () => {
     size = [Math.max(1, right - left), Math.max(1, bottom - top)];
     layout = placed.map(spot => ({ ...spot, x: spot.x - left, y: spot.y - top }));
   }
+  lap(`layout of ${placed.length} places`);
   // A cell is named by the picture the layout gave it and how many cells before it were given the same, so it keeps its swap and its words
   // when the layout changes. What it shows is that picture, or the one it was swapped for if that is still picked.
   const given = new Map<string, number>();
@@ -665,13 +737,38 @@ export const previewCanvas = async () => {
     };
   });
   const paths = [...new Set(slots.map(each => toPath(each.shown)))];
-  if (!(await load(paths))) return canvas;
+  // How big each picture has to be: a quarter of the collage across, or the biggest cell it is shown in (with how far it is zoomed in there),
+  // whichever is more. A bigger picture is shrunk once, so every cell that shows it shares one small copy and the canvas
+  // never composes or resamples a full-size photo per cell.
+  const needs = new Map<string, [number, number]>();
+  // Each cell is grown by its own share of the Scale range (the same numbers the cells are made with below), so a picture is only as big as the
+  // biggest cell that shows it, and not as big as the biggest cell any picture could have.
+  const needRand = seededRandom(`${SEED}:scale`);
+  layout.forEach((spot, at) => {
+    const path = toPath(slots[at].shown);
+    const grow = (style.scales ? Math.max(1, scale[0] + (scale[1] - scale[0]) * needRand.next()) : 1) * (detail.get(slots[at].slot) ?? 1);
+    const have = needs.get(path) ?? [size[0] * MAX_PHOTO_SHARE, size[1] * MAX_PHOTO_SHARE];
+    needs.set(path, [Math.max(have[0], spot.width * grow), Math.max(have[1], spot.height * grow)]);
+  });
+  // A picture shrunk for smaller cells than it now needs is read again from the file.
+  for (const path of paths) {
+    const was = shrunkTo.get(path);
+    const box = needs.get(path)!;
+    if (!was || (box[0] <= was[0] && box[1] <= was[1])) continue;
+    release(photoCache.get(path));
+    photoCache.delete(path);
+    shrunkTo.delete(path);
+  }
+  if (!(await load(paths, path => needs.get(path)!))) return canvas;
+  lap(`${paths.length} pictures read and shrunk`);
   const photos = photoCache;
 
   const made = Canvas.newBlank('Collage', size[0], size[1]);
   const madeStrips: typeof strips = [];
   const madeSources: string[] = [];
   const madeViews: typeof views = [];
+  const madeSizes: [number, number][] = [];
+  const wantShadow = shadow && style.shadows !== false;
   const scaleRand = seededRandom(`${SEED}:scale`);
   for (const [at, spot] of layout.entries()) {
     // The Scale slider sizes the place itself, so the picture is shrunk once, straight from the original. A place grows about its middle
@@ -720,18 +817,16 @@ export const previewCanvas = async () => {
     const cellHeight = height + side + bottom;
 
     const cell = Canvas.newBlank('Cell', cellWidth, cellHeight);
-    if (shadow && style.shadows !== false) {
-      const reach = Math.min(cellWidth, cellHeight);
-      const drop = new DropShadow().withDistance(reach * SHADOW_DISTANCE).withSize(reach * SHADOW_SIZE);
-      const effects = new LayerEffects().withDropShadow(drop);
-      cell.setEffects(effects);
-      release(drop, effects);
-    }
+    madeSizes.push([cellWidth, cellHeight]);
+    if (wantShadow) setShadow(cell, [cellWidth, cellHeight], true);
     if (card) {
       // A canvas draws its child canvases first and its own layers over them, so the card is a child of its own, added before the picture's.
+      // The card is one color, made on the GPU where it is blended in, and not a buffer of pixels made on the CPU and uploaded for every cell.
       const backing = Canvas.newBlank('Card', cellWidth, cellHeight);
-      const white = Image.newFromColor(cellWidth, cellHeight, Color.white());
+      const ink = Color.white();
+      const white = flatColor(cellWidth, cellHeight, ink);
       release(
+        ink,
         backing.addLayerFromImage('card', white, undefined),
         white,
         cell.addCanvas(backing, { position: [0, 0] }),
@@ -768,11 +863,13 @@ export const previewCanvas = async () => {
     });
     release(layer, picture, inCell, area, inCollage, cell);
   }
+  lap(`${layout.length} cells made (canvases, cards, shadows set up; nothing drawn yet)`);
   // The pictures that are no longer picked are let go; the others stay for the next build.
   for (const [path, photo] of photoCache) {
     if (paths.includes(path)) continue;
     release(photo);
     photoCache.delete(path);
+    shrunkTo.delete(path);
   }
 
   // The words go on last, so they are over every cell. The layer is hidden until there is something to write.
@@ -786,6 +883,8 @@ export const previewCanvas = async () => {
   canvasSize = size;
   textLayer = text;
   cells = made.canvases();
+  cellSizes = madeSizes;
+  builtShadow = wantShadow;
   strips = madeStrips;
   sources = madeSources;
   captionKeys = slots.map(each => each.slot);
@@ -802,6 +901,7 @@ export const previewCanvas = async () => {
   writtenCaption = '';
   writeCaption();
   writeStrips();
+  lap('canvas swapped in, turns set, words written');
   return canvas;
 };
 

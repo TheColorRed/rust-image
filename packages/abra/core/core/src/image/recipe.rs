@@ -10,14 +10,21 @@
 //! otherwise these functions just do the work and return a plain image.
 
 use std::any::Any;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use primitives::DeferredPixels;
 
-use crate::image::gpu::{CpuProcessor, GpuAux, GpuPass, Hardware, ready_gpu_provider};
+use crate::image::gpu::{CpuProcessor, GpuAux, GpuPass, GpuTexture, Hardware, ready_gpu_provider, ready_resident_provider};
 use crate::image::image_ext::ImageExt;
 use crate::image::levels::{copy_clamped, level_size};
+use crate::combine::layers::silhouette_on_cpu;
+use crate::trace::{timing, trace};
+use std::time::Duration;
+use crate::transform::{Placement, placed_blend_pass, placed_picture};
 use crate::{BlendMode, Channels, Image, blend::blend};
+
+/// A job at least this long is worth a line in the timing output.
+const SLOW: Duration = Duration::from_millis(3);
 
 /// Something that makes a whole image from nothing, such as a gradient.
 pub trait Generator: Send + Sync + std::fmt::Debug {
@@ -27,6 +34,12 @@ pub trait Generator: Send + Sync + std::fmt::Debug {
   /// Whether [`passes`](Self::passes) has a shader.
   fn has_gpu(&self) -> bool {
     true
+  }
+
+  /// The one color the image is, when it is nothing but that: a blend can then write the color where it lays the image, with no texture and no run
+  /// of its own to make the image first. `None` (the default) for any other image.
+  fn flat_color(&self) -> Option<primitives::Color> {
+    None
   }
 
   /// The passes that write the image, for an image of the given size. They only use the input for its size. `None` when
@@ -56,6 +69,19 @@ enum Node {
     offset: (i32, i32),
     mode: BlendMode,
     opacity: f32,
+    /// When set, the top is read as the flat shape of it in this color (and the alpha above which it is solid), as `silhouette` makes it.
+    shape: Option<([u8; 3], u8)>,
+  },
+  /// `top` put over `base` scaled and turned as `placement` says, with a blend mode, in one step: the GPU samples the top through the scale and
+  /// the turn, so changing them makes a new recipe over the same pixels and nothing is made or read back.
+  BlendPlaced {
+    base: Image,
+    top: Image,
+    placement: Placement,
+    mode: BlendMode,
+    opacity: f32,
+    /// As in `Blend`: the top is read as the flat shape of it in this color.
+    shape: Option<([u8; 3], u8)>,
   },
 }
 
@@ -80,6 +106,32 @@ fn recipe_of(p_image: &Image) -> Option<&Recipe> {
 /// Whether recipes are worth making: the GPU is allowed and has started.
 pub fn gpu_ready() -> bool {
   ready_gpu_provider(Hardware::Auto).is_some()
+}
+
+/// One color all over, made where it is needed: a shader writes it on the GPU, and the CPU fills it when there is no GPU.
+#[derive(Debug)]
+struct FlatColor(primitives::Color);
+
+impl Generator for FlatColor {
+  fn render(&self, p_width: u32, p_height: u32) -> Image {
+    Image::new_from_color(p_width, p_height, self.0)
+  }
+
+  fn flat_color(&self) -> Option<primitives::Color> {
+    Some(self.0)
+  }
+
+  fn passes(&self, _p_width: u32, _p_height: u32) -> Option<Vec<GpuPass>> {
+    let uniforms: Vec<u8> = [self.0.r, self.0.g, self.0.b, self.0.a].into_iter().flat_map(|channel| (channel as u32).to_le_bytes()).collect();
+    Some(vec![GpuPass::new(include_str!("./flat_color.wgsl"), uniforms)])
+  }
+}
+
+/// An image of `p_width` x `p_height` pixels of one color. With a GPU it is not made until its pixels are read, and when it is blended into
+/// another picture it is made there: no buffer of pixels is made on the CPU or uploaded for it, which a large flat card would otherwise cost.
+/// Without a GPU it is the image [`Image::new_from_color`] makes.
+pub fn flat_color(p_width: u32, p_height: u32, p_color: primitives::Color) -> Image {
+  generated(p_width, p_height, Arc::new(FlatColor(p_color)))
 }
 
 /// An image `p_generator` makes. Deferred when the GPU can put it over other images; otherwise made now.
@@ -142,6 +194,7 @@ pub fn laid(p_base: &Image, p_top: &Image, p_offset: (i32, i32), p_mode: BlendMo
         offset: p_offset,
         mode: p_mode,
         opacity,
+        shape: None,
       },
     }),
   )
@@ -188,7 +241,10 @@ struct Upload(Arc<[u8]>);
 /// The pixels of `p_image` as a texture for a pass. If it is itself deferred, reading its pixels makes it first.
 fn upload(p_image: &Image) -> GpuAux {
   let (width, height) = p_image.dimensions::<u32>();
-  let pixels = p_image.derived(|image| Upload(Arc::from(image.rgba())));
+  let pixels = p_image.derived(|image| {
+    let _timing = timing(SLOW, || format!("pixels made on the CPU side to upload, {width}x{height}"));
+    Upload(Arc::from(image.rgba()))
+  });
   GpuAux {
     width,
     height,
@@ -196,18 +252,239 @@ fn upload(p_image: &Image) -> GpuAux {
   }
 }
 
-/// The passes that blend `p_top` over an image, with its top left corner at `p_offset`. The top is handed to the shader as pixels, as a texture.
-/// If it is itself deferred, reading its pixels makes it first.
-fn top_passes(p_top: &Image, p_offset: (i32, i32), p_mode: BlendMode, p_opacity: f32) -> Option<Vec<GpuPass>> {
+/// The pictures a chain blends in that are themselves waiting to be made (not ones that have their pixels), from the last blend down to where
+/// the chain starts.
+fn chain_tops(p_recipe: &Recipe) -> Vec<Image> {
+  let mut tops = Vec::new();
+  let mut step = |recipe: &Recipe| -> Option<Image> {
+    match &recipe.node {
+      Node::Blend { base, top, .. } | Node::BlendPlaced { base, top, .. } => {
+        if recipe_of(top).is_some() {
+          tops.push(top.clone());
+        }
+        Some(base.clone())
+      }
+      Node::Effect { base, .. } => Some(base.clone()),
+      Node::Generated(_) => None,
+    }
+  };
+  let mut next = step(p_recipe);
+  while let Some(image) = next {
+    next = recipe_of(&image).and_then(&mut step);
+  }
+  tops
+}
+
+/// A picture a chain made on the GPU and kept there (`None` when it could not), by the pixels it is for, so the chains that blend it in
+/// read it where it is and it is made once.
+struct Resident(Option<GpuTexture>);
+
+/// The color `p_top` is, when it is a flat color that is still waiting (see [`flat_color`]).
+fn flat_color_of(p_top: &Image) -> Option<primitives::Color> {
+  match &recipe_of(p_top)?.node {
+    Node::Generated(generator) => generator.flat_color(),
+    _ => None,
+  }
+}
+
+/// `p_pass` reading `p_top` at binding 3. A top that is still waiting is run on the GPU and read from there, so the picture is never copied
+/// back to the CPU and uploaded again: whole chains of pictures made from pictures stay on the GPU, and only the one that is asked for as pixels
+/// is read back. A top that has its pixels, or a GPU that cannot keep a result, gives the same picture the slow way, by uploading its pixels.
+fn with_top(p_pass: GpuPass, p_top: &Image) -> GpuPass {
+  match resident(p_top) {
+    Some(texture) => p_pass.with_aux_texture(texture),
+    None => p_pass.with_aux(upload(p_top)),
+  }
+}
+
+/// The picture of `p_top` on the GPU, made by running its recipe once for these pixels. `None` when it has no recipe waiting (it has its pixels),
+/// when no GPU keeps results, or when the run fails.
+fn resident(p_top: &Image) -> Option<GpuTexture> {
+  let provider = ready_resident_provider()?;
+  let (width, height) = p_top.dimensions::<u32>();
+  if recipe_of(p_top).is_none() {
+    // A picture that has its pixels is put on the GPU once, for every chain that blends it (the same photo in many cells is one upload).
+    if width == 0 || height == 0 {
+      return None;
+    }
+    return p_top
+      .derived(|image| {
+        let _timing = timing(SLOW, || format!("pixels uploaded to the GPU once, {width}x{height}"));
+        Resident((provider.upload)(width, height, image.rgba()).ok())
+      })
+      .0
+      .clone();
+  }
+  p_top
+    .derived(|image| {
+      Resident(recipe_of(image).and_then(|recipe| {
+        let plan = plan_of(recipe)?;
+        let _timing = timing(SLOW, || format!("a GPU run kept on the GPU, {}x{}, {} steps", recipe.width, recipe.height, plan.passes.len()));
+        // A chain that starts from a blank image does not upload one.
+        let (start_width, start_height) = plan.root.dimensions::<u32>();
+        let made = (provider.run)(&plan.passes, start_width, start_height, if plan.root.is_blank() { None } else { Some(plan.root.rgba()) });
+        if let Err(error) = &made {
+          trace(|| format!("[abra] a GPU run could not keep its picture on the GPU: {error}"));
+        }
+        // What this picture was made from is not needed to show it, and a collage of 50 cells keeps those in-between pictures at full size, which is
+        // more than a GB on the GPU. It is dropped here, and made again by the one chain that blends it if the cell is ever made again (a shadow
+        // put on, say), which costs a run.
+        if made.is_ok() {
+          for top in chain_tops(recipe) {
+            top.forget_derived::<Resident>();
+          }
+        }
+        made.ok()
+      }))
+    })
+    .0
+    .clone()
+}
+
+/// Whether `p_top`, laid as `p_placement` says, covers any of `p_base`.
+fn placed_overlaps(p_base: &Image, p_top: &Image, p_placement: &Placement) -> bool {
+  let (base_width, base_height) = p_base.dimensions::<u32>();
+  let corners = p_placement.corners(p_top.dimensions::<u32>());
+  let (left, right) = corners.iter().fold((f32::MAX, f32::MIN), |(low, high), corner| (low.min(corner.0), high.max(corner.0)));
+  let (top, bottom) = corners.iter().fold((f32::MAX, f32::MIN), |(low, high), corner| (low.min(corner.1), high.max(corner.1)));
+  left < base_width as f32 && top < base_height as f32 && right > 0.0 && bottom > 0.0
+}
+
+/// Puts `p_top`, scaled and turned about a point as `p_placement` says, over `p_base` in place, with `p_mode` and the opacity from 0 to 1.
+/// With a GPU the base becomes a deferred image that has the blend as one more step, and the picture is scaled and turned by that step: it
+/// is given to the GPU as it is, once, and a new scale or turn is a new step over the same pixels, with nothing resampled on the CPU or read
+/// back in between. Without a GPU (or for a mode with no shader) the picture is scaled and turned on the CPU and blended.
+pub fn lay_over_placed(p_base: &mut Image, p_top: &Image, p_placement: Placement, p_mode: BlendMode, p_opacity: f32) {
+  place_over(p_base, p_top, p_placement, p_mode, p_opacity, None);
+}
+
+/// [`lay_over_placed`] for the flat shape of `p_top` in `p_color` (an alpha above `p_solid_above` is solid), as [`lay_over_shape`] lays it: a
+/// shadow's shape can be scaled down as it is read, so the shadow is made and blurred at a smaller size.
+pub fn lay_over_placed_shape(
+  p_base: &mut Image, p_top: &Image, p_placement: Placement, p_color: [u8; 3], p_solid_above: u8, p_mode: BlendMode, p_opacity: f32,
+) {
+  place_over(p_base, p_top, p_placement, p_mode, p_opacity, Some((p_color, p_solid_above)));
+}
+
+fn place_over(
+  p_base: &mut Image, p_top: &Image, p_placement: Placement, p_mode: BlendMode, p_opacity: f32, p_shape: Option<([u8; 3], u8)>,
+) {
+  let opacity = p_opacity.clamp(0.0, 1.0);
+  if p_placement.scale == 1.0 && p_placement.rotation == 0.0 {
+    // A picture that is only moved lands on whole pixels and is an ordinary blend, which reads one pixel for each it draws and not the window of them
+    // a scale or a turn needs, and which draws a flat color without making a picture of it.
+    let (picture, base) = (p_placement.middle_in_picture, p_placement.middle_in_base);
+    let offset = ((base.0 - picture.0).round() as i32, (base.1 - picture.1).round() as i32);
+    match p_shape {
+      Some((color, above)) => lay_over_shape(p_base, p_top, offset, color, above, p_mode, opacity),
+      None => lay_over(p_base, p_top, offset, p_mode, opacity),
+    }
+    return;
+  }
+  if opacity == 0.0 || !placed_overlaps(p_base, p_top, &p_placement) {
+    return;
+  }
+  if p_mode.shader_index().is_some() && gpu_ready() {
+    let (width, height) = p_base.dimensions::<u32>();
+    *p_base = Image::from_deferred(
+      width,
+      height,
+      Arc::new(Recipe {
+        width,
+        height,
+        node: Node::BlendPlaced { base: p_base.clone(), top: p_top.clone(), placement: p_placement, mode: p_mode, opacity, shape: p_shape },
+      }),
+    );
+    return;
+  }
+  match p_shape {
+    Some((color, above)) => lay_placed_on_cpu(p_base, &silhouette_on_cpu(p_top, color, above), &p_placement, p_mode, opacity, Hardware::Auto),
+    None => lay_placed_on_cpu(p_base, p_top, &p_placement, p_mode, opacity, Hardware::Auto),
+  }
+}
+
+/// What the GPU's blend of a placed picture makes, made by the CPU: the picture scaled and turned, then blended where its middle goes.
+fn lay_placed_on_cpu(
+  p_base: &mut Image, p_top: &Image, p_placement: &Placement, p_mode: BlendMode, p_opacity: f32, p_hardware: Hardware,
+) {
+  let rotation = (p_placement.rotation != 0.0).then_some(p_placement.rotation);
+  let (picture, middle) = placed_picture(p_top, p_placement.middle_in_picture, p_placement.scale, rotation, p_hardware);
+  let offset = (
+    (p_placement.middle_in_base.0 - middle.0).round() as i32,
+    (p_placement.middle_in_base.1 - middle.1).round() as i32,
+  );
+  lay_over(p_base, &picture, offset, p_mode, p_opacity);
+}
+
+/// Like [`lay_over`], but what is laid is the flat shape of `p_top` in `p_color` (an alpha above `p_solid_above` is solid), as [`silhouette`]
+/// makes it, so a shadow's shape is not a picture of its own that is made, read back and given to the GPU again: it is read from the picture
+/// as it is blended.
+///
+/// [`silhouette`]: crate::layers::silhouette
+pub fn lay_over_shape(
+  p_base: &mut Image, p_top: &Image, p_offset: (i32, i32), p_color: [u8; 3], p_solid_above: u8, p_mode: BlendMode, p_opacity: f32,
+) {
+  let opacity = p_opacity.clamp(0.0, 1.0);
+  if opacity == 0.0 || !overlaps(p_base, p_top, p_offset) {
+    return;
+  }
+  if p_mode.shader_index().is_none() || !gpu_ready() {
+    lay_over(p_base, &silhouette_on_cpu(p_top, p_color, p_solid_above), p_offset, p_mode, opacity);
+    return;
+  }
+  let (width, height) = p_base.dimensions::<u32>();
+  *p_base = Image::from_deferred(
+    width,
+    height,
+    Arc::new(Recipe {
+      width,
+      height,
+      node: Node::Blend {
+        base: p_base.clone(),
+        top: p_top.clone(),
+        offset: p_offset,
+        mode: p_mode,
+        opacity,
+        shape: Some((p_color, p_solid_above)),
+      },
+    }),
+  );
+}
+
+/// The passes that blend `p_top` over an image, with its top left corner at `p_offset`. The top is read as a texture, from where the GPU made it
+/// when it is still waiting (see [`with_top`]), and as its pixels otherwise.
+fn top_passes(
+  p_top: &Image, p_offset: (i32, i32), p_mode: BlendMode, p_opacity: f32, p_shape: Option<([u8; 3], u8)>,
+) -> Option<Vec<GpuPass>> {
   let mode = p_mode.shader_index()?;
-  Some(vec![
-    GpuPass::new(
-      concat!(include_str!("../combine/blend_modes.wgsl"), include_str!("../combine/blend.wgsl")),
-      [p_opacity.to_le_bytes(), mode.to_le_bytes(), p_offset.0.to_le_bytes(), p_offset.1.to_le_bytes()].concat(),
-    )
-    .with_window()
-    .with_aux(upload(p_top)),
-  ])
+  // The ink: the color and, one more than the alpha above which the shape is solid, or 0 to read the top as it is.
+  let ink = p_shape.map_or([0u32; 4], |(color, above)| [color[0] as u32, color[1] as u32, color[2] as u32, above as u32 + 1]);
+  // A top that is one color is written by the shader, over the area it would cover: no texture, and no run of its own to make it.
+  let flat = flat_color_of(p_top);
+  let (width, height) = p_top.dimensions::<u32>();
+  let solid_color = flat.map_or([0u32; 4], |color| [color.r as u32, color.g as u32, color.b as u32, color.a as u32]);
+  let solid_size = if flat.is_some() { [width, height, 1, 0] } else { [0u32; 4] };
+  let pass = GpuPass::new(
+    concat!(include_str!("../combine/blend_modes.wgsl"), include_str!("../combine/blend.wgsl")),
+    [
+      p_opacity.to_le_bytes().to_vec(),
+      mode.to_le_bytes().to_vec(),
+      p_offset.0.to_le_bytes().to_vec(),
+      p_offset.1.to_le_bytes().to_vec(),
+      ink.iter().flat_map(|value| value.to_le_bytes()).collect(),
+      solid_color.iter().flat_map(|value| value.to_le_bytes()).collect(),
+      solid_size.iter().flat_map(|value| value.to_le_bytes()).collect(),
+    ]
+    .concat(),
+  )
+  .with_window();
+  if flat.is_some() {
+    // The pipeline reads a texture at binding 3 either way; for a flat color it is one pixel that the shader does not look at.
+    static NOTHING: OnceLock<Arc<[u8]>> = OnceLock::new();
+    let nothing = NOTHING.get_or_init(|| Arc::from(vec![0u8; 4]));
+    return Some(vec![pass.with_aux(GpuAux { width: 1, height: 1, rgba: Arc::clone(nothing) })]);
+  }
+  Some(vec![with_top(pass, p_top)])
 }
 
 /// The GPU run for `p_image`, following its recipes down to the first image that already has pixels.
@@ -240,11 +517,14 @@ impl Recipe {
   fn on_gpu(&self) -> Option<Vec<u8>> {
     let provider = ready_gpu_provider(Hardware::Auto)?;
     let plan = plan_of(self)?;
-    (provider.process)(&plan.passes, self.width, self.height, plan.root.rgba()).ok()
+    let _timing = timing(SLOW, || format!("a GPU run read back to the CPU, {}x{}, {} steps", self.width, self.height, plan.passes.len()));
+    let (width, height) = plan.root.dimensions::<u32>();
+    (provider.process)(&plan.passes, width, height, plan.root.rgba()).ok()
   }
 
   /// The pixels from the CPU. Always works.
   fn on_cpu(&self) -> Vec<u8> {
+    let _timing = timing(Duration::ZERO, || format!("CPU FALLBACK: a {}x{} picture made on the CPU, not the GPU", self.width, self.height));
     match &self.node {
       Node::Generated(generator) => generator.render(self.width, self.height).into_rgba_vec(),
       Node::Effect { base, effect } => {
@@ -258,9 +538,30 @@ impl Recipe {
         offset,
         mode,
         opacity,
+        shape,
       } => {
         let mut result = base.clone();
-        blend(top).with_offset(*offset).with_mode(*mode).with_opacity(*opacity).apply(&mut result);
+        match shape {
+          Some((color, above)) => blend(&silhouette_on_cpu(top, *color, *above)).with_offset(*offset).with_mode(*mode).with_opacity(*opacity).apply(&mut result),
+          None => blend(top).with_offset(*offset).with_mode(*mode).with_opacity(*opacity).apply(&mut result),
+        }
+        result.into_rgba_vec()
+      }
+      Node::BlendPlaced { base, top, placement, mode, opacity, shape } => {
+        // The CPU is what runs when the GPU cannot, so nothing here asks the GPU again.
+        let mut result = base.clone();
+        let rotation = (placement.rotation != 0.0).then_some(placement.rotation);
+        let flat;
+        let top = match shape {
+          Some((color, above)) => {
+            flat = silhouette_on_cpu(top, *color, *above);
+            &flat
+          }
+          None => top,
+        };
+        let (picture, middle) = placed_picture(top, placement.middle_in_picture, placement.scale, rotation, Hardware::Cpu);
+        let offset = ((placement.middle_in_base.0 - middle.0).round() as i32, (placement.middle_in_base.1 - middle.1).round() as i32);
+        blend(&picture).with_offset(offset).with_mode(*mode).with_opacity(*opacity).apply(&mut result);
         result.into_rgba_vec()
       }
     }
@@ -288,9 +589,15 @@ fn plan_of(p_recipe: &Recipe) -> Option<Plan> {
       offset,
       mode,
       opacity,
+      shape,
     } => {
       let mut plan = plan(base)?;
-      plan.passes.push(top_passes(top, *offset, *mode, *opacity)?);
+      plan.passes.push(top_passes(top, *offset, *mode, *opacity, *shape)?);
+      Some(plan)
+    }
+    Node::BlendPlaced { base, top, placement, mode, opacity, shape } => {
+      let mut plan = plan(base)?;
+      plan.passes.push(vec![with_top(placed_blend_pass(placement, mode.shader_index()?, *opacity, *shape), top)]);
       Some(plan)
     }
   }

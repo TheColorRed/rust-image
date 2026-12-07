@@ -31,7 +31,13 @@ import Pipette from 'lucide-react-native/icons/pipette';
 import User from 'lucide-react-native/icons/user';
 import { subjectMask } from '@/src/lib/ai/subject';
 import { gradientChoiceRequested, stripeTextRequested } from '@/src/state/commands';
-import { EditSection, MixedControl, SliderControl, type FromText, type ToolContext } from '@/src/lib/project/edit-sections';
+import {
+  EditSection,
+  MixedControl,
+  SliderControl,
+  type FromText,
+  type ToolContext,
+} from '@/src/lib/project/edit-sections';
 import {
   GRADIENT_KEY,
   GRADIENT_SETTINGS_KEY as SETTINGS_KEY,
@@ -84,7 +90,18 @@ export const gradientControl: MixedControl = {
   key: GRADIENT_KEY,
   label: 'Gradient',
   fromText: gradientFromText,
-  examples: ['make a gradient', 'add a color gradient over the photo', 'fade from one color to another', 'colored overlay that fades', 'gradient overlay', 'two colors blending across the photo', 'a color wash over the picture'],
+  assistantPhrases: [
+    'make a gradient',
+    'add a color gradient over the photo',
+    'fade from one color to another',
+    'colored overlay that fades',
+    'gradient overlay',
+    'two colors blending across the photo',
+    'a color wash over the picture',
+    'blend red into blue across the image',
+    'add a colored light that fades away',
+    'put a two-color wash over the photo',
+  ],
   thumb: photo => gradientOverlay(photo, []),
   tool: (photo, [values], { preloaded }) => gradientOverlay(photo, values, preloaded),
   controls: [
@@ -206,8 +223,27 @@ const withValue = (values: number[], index: number, value: number): number[] => 
 };
 
 /** A slider of the stripes that holds one share or angle. They are one control each, so the root and the groups under it show them as tabs. */
-const stripeSlider = (key: string, label: string, min: number, max: number, step: number, defaultValue: number, pill: 'percent' | 'plain') =>
-  ({ kind: 'slider', key: `${STRIPE_KEY}-${key}`, label, min, max, step, defaultValue, pillFormat: pill, applyOnSelect: true, deferred: true }) satisfies SliderControl<number>;
+const stripeSlider = (
+  key: string,
+  label: string,
+  min: number,
+  max: number,
+  step: number,
+  defaultValue: number,
+  pill: 'percent' | 'plain',
+) =>
+  ({
+    kind: 'slider',
+    key: `${STRIPE_KEY}-${key}`,
+    label,
+    min,
+    max,
+    step,
+    defaultValue,
+    pillFormat: pill,
+    applyOnSelect: true,
+    deferred: true,
+  }) satisfies SliderControl<number>;
 
 /**
  * Title bars from words: "add a title that says Summer 2026", "a red title bar saying Day One with Beach Trip under it". The words replace the
@@ -216,8 +252,16 @@ const stripeSlider = (key: string, label: string, min: number, max: number, step
  */
 const stripeFromText: FromText = {
   settings: [
-    { name: 'title', type: 'text', description: 'the exact words of the title, the main line, as the person wrote them' },
-    { name: 'subtitle', type: 'text', description: 'the exact words of the smaller second line under the title, only if the person gave one' },
+    {
+      name: 'title',
+      type: 'text',
+      description: 'the exact words of the title, the main line, as the person wrote them',
+    },
+    {
+      name: 'subtitle',
+      type: 'text',
+      description: 'the exact words of the smaller second line under the title, only if the person gave one',
+    },
     {
       name: 'look',
       type: 'choice',
@@ -254,19 +298,23 @@ export const stripeControl: MixedControl = {
   kind: 'mixed',
   key: STRIPE_KEY,
   label: 'Title Bars',
-  examples: [
+  assistantPhrases: [
     'add a title',
     'put text on a banner',
     'add a caption bar',
     'write words on the photo',
     'title bar with text',
     'add a title that says Summer Vacation',
+    'put a heading on a colored bar',
+    'make a poster with a main title and smaller subtitle',
+    'add text bands across the photo',
   ],
   fromText: stripeFromText,
   thumb: photo => stripeOverlay(photo, []),
   // The values of each slider, in the order they are found: the position, the angle, the sub stripe's gap and shift, the strength (with what the
   // pickers saved after it), the size and the padding.
-  tool: (photo, [[position], [angle], [gap, shift], values, [size], [padding]]) => stripeOverlay(photo, values, { position, angle, gap, shift, size, padding }),
+  tool: (photo, [[position], [angle], [gap, shift], values, [size], [padding]]) =>
+    stripeOverlay(photo, values, { position, angle, gap, shift, size, padding }),
   controls: [
     {
       kind: 'picker',
@@ -275,8 +323,18 @@ export const stripeControl: MixedControl = {
       selection: 'one',
       // Each opens its own dialog, which the open stripes answer; the text is saved when OK is pressed.
       items: [
-        { key: `${STRIPE_KEY}-text-main`, label: 'Main Text', picture: { kind: 'icon' as const, icon: Type }, pick: () => stripeTextRequested.next('main') },
-        { key: `${STRIPE_KEY}-text-sub`, label: 'Sub Text', picture: { kind: 'icon' as const, icon: Type }, pick: () => stripeTextRequested.next('sub') },
+        {
+          key: `${STRIPE_KEY}-text-main`,
+          label: 'Main Text',
+          picture: { kind: 'icon' as const, icon: Type },
+          pick: () => stripeTextRequested.next('main'),
+        },
+        {
+          key: `${STRIPE_KEY}-text-sub`,
+          label: 'Sub Text',
+          picture: { kind: 'icon' as const, icon: Type },
+          pick: () => stripeTextRequested.next('sub'),
+        },
       ],
     },
     {
@@ -291,7 +349,8 @@ export const stripeControl: MixedControl = {
         picture: { kind: 'rendered' as const },
         value,
         // Only the colors change: the other settings are as they are now.
-        thumb: (photo: ImageLike, { values = [] }: ToolContext) => stripeOverlay(photo, withValue(values, STRIPE_AT.look, value)),
+        thumb: (photo: ImageLike, { values = [] }: ToolContext) =>
+          stripeOverlay(photo, withValue(values, STRIPE_AT.look, value)),
       })),
     },
     {
@@ -326,7 +385,10 @@ export const stripeControl: MixedControl = {
       ],
     },
     // The photo remembers the effect and the GPU draws it, so it is made on the full-size photo and stays sharp when zoomed.
-    { ...stripeSlider('strength', 'Strength', 0, 1, 0.01, STRIPE_DEFAULTS.strength, 'percent'), key: STRIPE_SETTINGS_KEY },
+    {
+      ...stripeSlider('strength', 'Strength', 0, 1, 0.01, STRIPE_DEFAULTS.strength, 'percent'),
+      key: STRIPE_SETTINGS_KEY,
+    },
     stripeSlider('size', 'Size', 0, 1, 0.01, STRIPE_PLACE_DEFAULTS.size, 'percent'),
     stripeSlider('padding', 'Padding', 0, 1, 0.01, STRIPE_PLACE_DEFAULTS.padding, 'percent'),
   ],

@@ -146,6 +146,8 @@ class ProjectStoreModule(private val context: ReactApplicationContext) : ReactCo
   @ReactMethod
   fun listProjects(promise: Promise) {
     try {
+      // A `.tmp` folder is a copy that was being made when the app died; it is cleaned up here, never listed.
+      root.listFiles { entry -> entry.isDirectory && entry.name.endsWith(".tmp") }?.forEach { it.deleteRecursively() }
       val projects = root.listFiles { entry -> entry.isDirectory }
         ?.mapNotNull { folder -> runCatching { readProject(folder) }.getOrNull() }
         ?.sortedByDescending { it.optLong("createdAt") }
@@ -187,6 +189,34 @@ class ProjectStoreModule(private val context: ReactApplicationContext) : ReactCo
       promise.resolve(null)
     } catch (error: Exception) {
       promise.reject("PROJECT_WRITE_FAILED", "Could not save the project", error)
+    }
+  }
+
+  /**
+   * Makes a copy: a new project folder holding a copy of everything the project has saved (source, base, layers, masks, result), under
+   * a new id and `name`. `project.json` names its files without paths, so every reference still points at the copy's own files.
+   * The copy is built in a temporary folder and renamed into place, so a crash never leaves a half-copied project in the list.
+   */
+  @ReactMethod
+  fun duplicateProject(id: String, name: String, promise: Promise) {
+    var temporary: File? = null
+    try {
+      val from = folderOf(id)
+      if (!from.isDirectory) throw IOException("No such project: $id")
+      val newId = UUID.randomUUID().toString()
+      val destination = folderOf(newId)
+      temporary = File(root, "$newId.tmp")
+      from.copyRecursively(temporary, overwrite = false)
+      val now = System.currentTimeMillis()
+      writeProjectFile(
+        temporary,
+        JSONObject(File(temporary, PROJECT_FILE).readText()).put("id", newId).put("name", name).put("createdAt", now).put("modifiedAt", now),
+      )
+      if (!temporary.renameTo(destination)) throw IOException("Could not make the copy")
+      promise.resolve(readProject(destination).toString())
+    } catch (error: Exception) {
+      temporary?.deleteRecursively()
+      promise.reject("PROJECT_DUPLICATE_FAILED", "Could not make a copy of the project", error)
     }
   }
 

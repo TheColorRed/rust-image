@@ -319,6 +319,11 @@ impl<'a> LayerInner<'a> {
     }
   }
 
+  /// Whether the layer has a drop shadow or a stroke, which draw outside its edges.
+  pub(crate) fn has_effects(&self) -> bool {
+    !self.effects.drop_shadow.is_none() || !self.effects.stroke.is_none()
+  }
+
   /// Gets the dimensions of the layer
   pub fn dimensions<T>(&self) -> (T, T)
   where

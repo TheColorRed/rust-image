@@ -19,7 +19,7 @@ mod zoomed_out;
 pub use options::Effect;
 
 pub(crate) mod common {
-  pub use abra_core::{Image, ImageRef};
+  pub use abra_core::Image;
   pub use options::ApplyOptions;
   pub use options::Effect;
   pub use options::Options;

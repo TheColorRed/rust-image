@@ -24,6 +24,7 @@ import {
   pushEntry,
   recipeAt,
   type PixelChange,
+  type Timeline,
   type TimelineChange,
   type TimelineEntry,
 } from '@/src/lib/project/timeline';
@@ -32,15 +33,65 @@ import { timeline } from '@/src/state/history';
 import { personSelection } from '@/src/state/person-selection';
 import { openProject } from '@/src/state/project-session';
 import { currentImage, editBaseImage, originalImage, replayHidden, sessionBaseImage, sessionPhase } from '@/src/state/session';
-import { AbraImage, personDetectionDownloaded } from '@alakazam/mobile';
+import { AbraImage, personDetectionDownloaded, scratchDir } from '@alakazam/mobile';
+import { TileStore, type StoredImageLike, type TileStoreLike } from '@abra/core/tile-store';
+import { warn } from '@/src/lib/log';
 import { Alert } from 'react-native';
 import { release, replaceHandle } from '@/src/lib/native/native-handles';
 
 /**
- * The picture each pixel-changing step left (a blemish, red-eye, or crop), by step: the base that the edits after it are rendered on.
- * Kept for as long as the step is in the timeline, so undoing or redoing across it only swaps the base instead of redoing it.
+ * A pixel step's picture: on disk in the history's tile store once it is written there (`stored`), and in memory (`image`) only
+ * until then. The picture on screen is `editBaseImage`; the others are read back when undo or redo reaches them, as Photoshop keeps
+ * its history states on its scratch disk. Pictures that differ in a small part (before and after a blemish) share their tiles.
  */
-const blemishBases = new Map<TimelineEntry, AbraImage>();
+type KeptPicture = { image: AbraImage | null; stored: StoredImageLike | null };
+
+/**
+ * The picture each pixel-changing step left (a blemish, red-eye, crop, removed object or a plugin's retouch), by step: the base
+ * that the edits after it are rendered on. Kept for as long as the step is in the timeline, so undoing or redoing across it only
+ * swaps the base instead of redoing it.
+ */
+const blemishBases = new Map<TimelineEntry, KeptPicture>();
+
+/** Where the session starts when the steps before it fell off the history (`HISTORY_STATES`): the last pixel step among them. */
+let floor: KeptPicture | null = null;
+
+/** The scratch file the history's pictures are kept in, made with the session's first pixel step and deleted with the session. */
+let store: TileStoreLike | null = null;
+const historyStore = () => (store ??= TileStore.create(`${scratchDir()}/history-${Date.now()}.tiles`, undefined));
+
+/**
+ * Keeps `image` (which this now owns) as the picture of `entry`: in memory at once, and on disk a moment later, off the
+ * JavaScript thread, after which the copy in memory is let go. If writing it fails it stays in memory, which only costs memory.
+ */
+function keepPicture(entry: TimelineEntry, image: AbraImage) {
+  const kept: KeptPicture = { image, stored: null };
+  blemishBases.set(entry, kept);
+  historyStore()
+    .putAsync(image)
+    .then(stored => {
+      // The step was dropped (or the session ended) while it was being written: what was written is let go of at once.
+      if (blemishBases.get(entry) !== kept && floor !== kept) return release(stored);
+      kept.stored = stored;
+      release(kept.image);
+      kept.image = null;
+    })
+    .catch(error => warn('history', 'A picture could not be kept on disk, so it stays in memory:', errorMessage(error)));
+}
+
+/** Lets go of a kept picture, in memory and on disk. */
+const forgetPicture = (kept: KeptPicture | null | undefined) => {
+  if (!kept) return;
+  release(kept.image, kept.stored);
+  kept.image = null;
+  kept.stored = null;
+};
+
+/** A copy of a kept picture that the caller owns, read back from disk when it is not in memory. */
+const pictureOf = async (kept: KeptPicture): Promise<AbraImage | undefined> => {
+  if (kept.image) return kept.image.clone() as AbraImage;
+  return kept.stored ? ((await historyStore().getAsync(kept.stored)) as AbraImage) : undefined;
+};
 
 /** The group of the action picked last, while nothing else has been done since: picking another one in it replaces that step. */
 let lastGroup: string | null = null;
@@ -94,8 +145,13 @@ function healBlemish(base: AbraImage, entry: TimelineEntry): AbraImage {
 
 /** Frees every kept picture and empties the timeline, when the editor session ends. */
 export function clearTimeline() {
-  for (const image of blemishBases.values()) release(image);
+  for (const kept of blemishBases.values()) forgetPicture(kept);
   blemishBases.clear();
+  forgetPicture(floor);
+  floor = null;
+  // The file is deleted once the store and every picture from it are let go of.
+  release(store);
+  store = null;
   lastGroup = null;
   timeline.next(emptyTimeline);
 }
@@ -105,15 +161,45 @@ const isInGroup = (key: string, group: string) =>
     leafControls(section.controls).some(c => c.kind === 'action' && c.key === key && c.group === group),
   );
 
+/**
+ * How many steps undo can go back, as Photoshop's history states (50 there by default). Older steps are let go of: the edit state of
+ * every step is whole (not a change from the one before), so nothing after them needs them, and a pixel step's picture becomes where
+ * the session starts. Without a limit each crop, retouch and AI tool kept a full-size picture for the whole session.
+ */
+const HISTORY_STATES = 50;
+
+/**
+ * The timeline without its oldest steps beyond `HISTORY_STATES`. The last pixel step among them becomes the session's start
+ * (`floor`, what undoing all the way back reaches), so it is only let go of when its picture is kept; when it is not (a reopened
+ * project rebuilds them as they are needed), the steps from it on are kept.
+ */
+function trimmed(next: Timeline): Timeline {
+  let extra = next.entries.length - HISTORY_STATES;
+  if (extra <= 0) return next;
+  const floorIndex = baseIndexAt(next.entries, extra);
+  if (floorIndex >= 0 && !blemishBases.has(next.entries[floorIndex])) extra = floorIndex;
+  if (extra <= 0) return next;
+  const gone = next.entries.slice(0, extra);
+  for (const [index, step] of gone.entries()) {
+    const picture = blemishBases.get(step);
+    blemishBases.delete(step);
+    if (index === floorIndex) {
+      forgetPicture(floor);
+      floor = picture ?? null;
+    } else forgetPicture(picture);
+  }
+  return { entries: next.entries.slice(extra), cursor: next.cursor - extra, start: recipeAt(gone, gone.length, next.start) };
+}
+
 /** Adds a step to the timeline, freeing the pictures of the undone steps it drops. Does nothing until the history is built. */
 function record(entry: TimelineEntry, replaceLast = false) {
   if (sessionPhase.value.kind !== 'ready') return;
   const result = pushEntry(timeline.value, entry, replaceLast);
   for (const dropped of result.dropped) {
-    release(blemishBases.get(dropped));
+    forgetPicture(blemishBases.get(dropped));
     blemishBases.delete(dropped);
   }
-  timeline.next(result.timeline);
+  timeline.next(trimmed(result.timeline));
 }
 
 /** Puts a change on the timeline, with the edit state it leads to. */
@@ -257,8 +343,8 @@ function commitRetouch(change: PixelChange) {
     appliedActions: [],
     before: { adjustments: { ...adjustments.value }, appliedActions: [...appliedActions.value] },
   };
-  blemishBases.set(entry, image.clone() as AbraImage);
   record(entry);
+  keepPicture(entry, image.clone() as AbraImage);
   replaceHandle(editBaseImage, image.clone() as AbraImage);
   lastGroup = null;
   adjustments.next({});
@@ -288,7 +374,7 @@ function commitCrop(rect: CropRect, turn = 0) {
     before: { adjustments: { ...adjustments.value }, appliedActions: [...appliedActions.value] },
   };
   record(entry);
-  blemishBases.set(entry, cropped.clone() as AbraImage);
+  keepPicture(entry, cropped.clone() as AbraImage);
   replaceHandle(editBaseImage, cropped.clone() as AbraImage);
   replaceHandle(currentImage, cropped);
   lastGroup = null;
@@ -296,46 +382,67 @@ function commitCrop(rect: CropRect, turn = 0) {
   appliedActions.next([]);
 }
 
-function moveTo(cursor: number) {
+/** Counts undo and redo requests, so a slow one (reading a picture from disk) is dropped when a newer one has come since. */
+let moves = 0;
+
+/** A copy the caller owns of the picture the edits are rendered on before the first `cursor` steps: a kept step, or the start. */
+const baseBefore = async (entries: readonly TimelineEntry[], index: number): Promise<AbraImage | undefined> => {
+  if (index >= 0) {
+    const kept = blemishBases.get(entries[index]);
+    return kept ? pictureOf(kept) : undefined;
+  }
+  if (floor) return pictureOf(floor);
+  const start = sessionBaseImage.value ?? originalImage.value;
+  return start ? (start.clone() as AbraImage) : undefined;
+};
+
+async function moveTo(cursor: number) {
+  const move = ++moves;
   const before = timeline.value;
   const after = moveCursor(before, cursor);
   if (after.cursor === before.cursor) return;
 
-  // Crossing a blemish changes the base. Setting the edit state below makes the replay render it on that base.
+  // Crossing a pixel step changes the base. Setting the edit state below makes the replay render it on that base.
   const baseIndex = baseIndexAt(after.entries, after.cursor);
-  let source: AbraImage | null | undefined;
-  if (baseIndex !== baseIndexAt(before.entries, before.cursor)) {
-    source =
-      baseIndex < 0 ? (sessionBaseImage.value ?? originalImage.value) : blemishBases.get(after.entries[baseIndex]);
-  }
+  const baseChanges = baseIndex !== baseIndexAt(before.entries, before.cursor);
+  let source: AbraImage | undefined;
   try {
+    if (baseChanges) source = await baseBefore(after.entries, baseIndex);
     // A saved project only rebuilds the pictures up to where it was closed. The ones after that, which redo brings back, are
     // healed the first time they are needed, from the picture before them.
-    if (!source && baseIndex >= 0 && baseIndex !== baseIndexAt(before.entries, before.cursor)) {
-      const earlier = baseIndexAt(after.entries, baseIndex);
-      const previous =
-        earlier < 0 ? (sessionBaseImage.value ?? originalImage.value) : blemishBases.get(after.entries[earlier]);
+    if (!source && baseIndex >= 0 && baseChanges) {
+      const previous = await baseBefore(after.entries, baseIndexAt(after.entries, baseIndex));
       if (!previous) throw new Error('The picture before this blemish is missing.');
-      source = healBlemish(previous, after.entries[baseIndex]);
-      blemishBases.set(after.entries[baseIndex], source);
+      try {
+        source = healBlemish(previous, after.entries[baseIndex]);
+      } finally {
+        release(previous);
+      }
+      keepPicture(after.entries[baseIndex], source.clone() as AbraImage);
     }
     // The person model is needed to render an edit made to one person. Say so, rather than fail inside the replay.
     const step = after.cursor > before.cursor ? after.entries[after.cursor - 1] : undefined;
     if (step && !personDetectionDownloaded() && !openProject.value?.people && editsAPerson(step.before ?? step))
       throw new Error(PERSON_MODEL_MISSING);
   } catch (error) {
+    release(source);
     Alert.alert('Could not redo', errorMessage(error));
     return;
   }
-  lastGroup = null;
-  timeline.next(after);
-  if (source) {
-    replaceHandle(editBaseImage, source.clone() as AbraImage);
+  // A newer undo or redo came while the picture was read: it decides, and this one's picture is not needed.
+  if (move !== moves || timeline.value !== before) {
+    release(source);
+    return;
   }
-  const recipe = recipeAt(after.entries, after.cursor);
-  adjustments.next(recipe.adjustments);
-  appliedActions.next(recipe.appliedActions);
-  historyVersion.next(historyVersion.value + 1);
+  batch(() => {
+    lastGroup = null;
+    timeline.next(after);
+    if (source) replaceHandle(editBaseImage, source);
+    const recipe = recipeAt(after.entries, after.cursor, after.start);
+    adjustments.next(recipe.adjustments);
+    appliedActions.next(recipe.appliedActions);
+    historyVersion.next(historyVersion.value + 1);
+  });
 }
 
 /**
@@ -370,9 +477,9 @@ export function resetEdits() {
   });
 }
 
-export const undoHistory = () => batch(() => moveTo(timeline.value.cursor - 1));
+export const undoHistory = () => void moveTo(timeline.value.cursor - 1);
 
-export const redoHistory = () => batch(() => moveTo(timeline.value.cursor + 1));
+export const redoHistory = () => void moveTo(timeline.value.cursor + 1);
 
 // Each of these emits several subjects; batching turns that into a single React render.
 const batched =

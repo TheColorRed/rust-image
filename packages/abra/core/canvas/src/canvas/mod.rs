@@ -16,6 +16,7 @@ mod origin;
 
 pub use anchor::Anchor;
 pub use canvas::{Canvas, CanvasUnit};
+pub use canvas_inner::set_placed_pictures_limit;
 pub use canvas_transform::{CanvasResizeTarget, CanvasTransform};
 pub use cover_view::CoverView;
 pub use layer::{AdjustmentLayerType, Layer, LayerMove};

@@ -1,5 +1,7 @@
 mod camera;
+pub mod ellipse_handles;
 pub mod handles;
+mod overlay_lines;
 pub mod color_bar_picker;
 pub mod color_picker;
 pub mod curve_editor;

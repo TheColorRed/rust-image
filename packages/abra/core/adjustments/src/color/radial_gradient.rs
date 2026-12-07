@@ -24,6 +24,8 @@ struct RadialGradient {
   lut: Arc<[u8]>,
   center: (f32, f32),
   radius: (f32, f32),
+  /// Clockwise turn of the oval in degrees.
+  rotation: f32,
 }
 
 impl RadialGradient {
@@ -37,12 +39,16 @@ impl RadialGradient {
 impl Generator for RadialGradient {
   fn render(&self, p_width: u32, p_height: u32) -> Image {
     let inverse = self.inverse();
+    let (sin, cos) = self.rotation.to_radians().sin_cos();
     let mut pixels = vec![0u8; p_width as usize * p_height as usize * 4];
     if !pixels.is_empty() {
       pixels.par_chunks_exact_mut(p_width as usize * 4).enumerate().for_each(|(y, row)| {
-        let dy = (y as f32 + 0.5 - self.center.1) * inverse.1;
+        let down = y as f32 + 0.5 - self.center.1;
         for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
-          let dx = (x as f32 + 0.5 - self.center.0) * inverse.0;
+          let across = x as f32 + 0.5 - self.center.0;
+          // Along the oval's own axes.
+          let dx = (across * cos + down * sin) * inverse.0;
+          let dy = (down * cos - across * sin) * inverse.1;
           let position = (dx * dx + dy * dy).sqrt().min(1.0);
           let index = (position * (LUT_SIZE - 1) as f32).round() as usize * 4;
           pixel.copy_from_slice(&self.lut[index..index + 4]);
@@ -54,8 +60,11 @@ impl Generator for RadialGradient {
 
   fn passes(&self, _p_width: u32, _p_height: u32) -> Option<Vec<GpuPass>> {
     let inverse = self.inverse();
-    let uniforms: Vec<u8> =
-      [self.center.0, self.center.1, inverse.0, inverse.1].into_iter().flat_map(f32::to_le_bytes).collect();
+    let (sin, cos) = self.rotation.to_radians().sin_cos();
+    let uniforms: Vec<u8> = [self.center.0, self.center.1, inverse.0, inverse.1, cos, sin, 0.0, 0.0]
+      .into_iter()
+      .flat_map(f32::to_le_bytes)
+      .collect();
     Some(vec![
       GpuPass::new(include_str!("./radial_gradient.wgsl"), uniforms).with_window().with_aux(GpuAux {
         width: LUT_SIZE,
@@ -69,19 +78,20 @@ impl Generator for RadialGradient {
 /// An image of `p_width` x `p_height` pixels holding a radial gradient.
 ///
 /// The first stop of `p_gradient` is at `p_center` and the last stop is on the ellipse around it with half-axes
-/// `p_radius`, so a different x and y radius gives an oval. Pixels beyond the ellipse take the last stop. Colors keep their
+/// `p_radius`, so a different x and y radius gives an oval, which `p_rotation` turns clockwise by that many degrees. Pixels beyond the ellipse take the last stop. Colors keep their
 /// own alpha, so a gradient from transparent to black is a vignette that can be placed over a photo.
 ///
 /// `p_center` and `p_radius` are in pixels of the image.
 ///
 /// The pixels are made on the CPU now. [`radial_gradient_deferred`] leaves them to the GPU when there is one.
 pub fn radial_gradient(
-  p_width: u32, p_height: u32, p_gradient: &Gradient, p_center: (f32, f32), p_radius: (f32, f32),
+  p_width: u32, p_height: u32, p_gradient: &Gradient, p_center: (f32, f32), p_radius: (f32, f32), p_rotation: f32,
 ) -> Image {
   RadialGradient {
     lut: build_lut(p_gradient).into(),
     center: p_center,
     radius: p_radius,
+    rotation: p_rotation,
   }
   .render(p_width, p_height)
 }
@@ -105,13 +115,13 @@ pub fn vignette(p_width: u32, p_height: u32, p_color: Color, p_start: f32, p_end
     ColorStop::new(p_color.set_alpha(0), start),
     ColorStop::new(p_color, 1.0),
   ]);
-  radial_gradient(p_width, p_height, &gradient, (half_width, half_height), (half_width * end, half_height * end))
+  radial_gradient(p_width, p_height, &gradient, (half_width, half_height), (half_width * end, half_height * end), 0.0)
 }
 
 /// [`radial_gradient`] as an image that is made by the GPU when its pixels are first read (see `abra_core::image::recipe`).
 /// Without a GPU it is made now, with the same pixels either way.
 pub fn radial_gradient_deferred(
-  p_width: u32, p_height: u32, p_gradient: &Gradient, p_center: (f32, f32), p_radius: (f32, f32),
+  p_width: u32, p_height: u32, p_gradient: &Gradient, p_center: (f32, f32), p_radius: (f32, f32), p_rotation: f32,
 ) -> Image {
   generated(
     p_width,
@@ -120,6 +130,7 @@ pub fn radial_gradient_deferred(
       lut: build_lut(p_gradient).into(),
       center: p_center,
       radius: p_radius,
+      rotation: p_rotation,
     }),
   )
 }
@@ -139,7 +150,7 @@ mod tests {
   #[test]
   fn runs_from_the_first_color_at_the_center_to_the_last_at_the_edge() {
     let gradient = Gradient::from_to(Color::from_rgba(255, 0, 0, 255), Color::from_rgba(0, 0, 255, 255));
-    let image = radial_gradient(101, 101, &gradient, (50.5, 50.5), (50.0, 50.0));
+    let image = radial_gradient(101, 101, &gradient, (50.5, 50.5), (50.0, 50.0), 0.0);
     assert_eq!(pixel(&image, 50, 50), [255, 0, 0, 255]);
     // Beyond the radius, everything is the last stop.
     assert_eq!(pixel(&image, 0, 0), [0, 0, 255, 255]);
@@ -187,7 +198,7 @@ mod tests {
     let photo = Image::new_from_pixels(size, size, photo, abra_core::Channels::RGBA);
     let clear = Color::from_rgba(0, 0, 0, 0);
     let dark = Color::from_rgba(0, 0, 0, 255);
-    let edges = radial_gradient(size, size, &Gradient::from_to(clear, dark), (100.0, 100.0), (100.0, 100.0));
+    let edges = radial_gradient(size, size, &Gradient::from_to(clear, dark), (100.0, 100.0), (100.0, 100.0), 0.0);
     let vignette = blended(&photo, &edges, BlendMode::Normal, 1.0);
     let (root, passes) = gpu_run(&vignette).expect("the vignette is still a recipe on the GPU");
 
@@ -280,11 +291,11 @@ mod tests {
     // What the CPU makes: the gradient image, then a normal blend.
     for opacity in [1.0f32, 0.6] {
       let mut expected = photo.clone();
-      abra_core::blend::blend(&radial_gradient(width, height, &gradient, center, radius))
+      abra_core::blend::blend(&radial_gradient(width, height, &gradient, center, radius, 0.0))
         .with_opacity(opacity)
         .apply(&mut expected);
 
-      let edges = radial_gradient_deferred(width, height, &gradient, center, radius);
+      let edges = radial_gradient_deferred(width, height, &gradient, center, radius, 0.0);
       let made = blended(&photo, &edges, BlendMode::Normal, opacity);
       assert!(made.deferred().is_some(), "with a GPU the result is not made until it is read");
       let (actual, expected) = (made.rgba(), expected.rgba());
@@ -305,11 +316,11 @@ mod tests {
     ];
     for mode in modes {
       let mut expected = photo.clone();
-      abra_core::blend::blend(&radial_gradient(width, height, &gradient, center, radius))
+      abra_core::blend::blend(&radial_gradient(width, height, &gradient, center, radius, 0.0))
         .with_mode(mode)
         .with_opacity(0.8)
         .apply(&mut expected);
-      let edges = radial_gradient_deferred(width, height, &gradient, center, radius);
+      let edges = radial_gradient_deferred(width, height, &gradient, center, radius, 0.0);
       let made = blended(&photo, &edges, mode, 0.8);
       let worst = made.rgba().iter().zip(expected.rgba()).map(|(a, e)| a.abs_diff(*e)).max().unwrap_or(0);
       assert!(worst <= 2, "{}: the fused gradient differs from the CPU by {worst}", mode.name());
@@ -328,17 +339,25 @@ mod tests {
     let worst = made.rgba().iter().zip(expected.rgba()).map(|(a, e)| a.abs_diff(*e)).max().unwrap_or(0);
     assert!(worst <= 1, "the GPU differs from the CPU by {worst}");
 
+    // A turned oval is the same on both.
+    let mut expected = photo.clone();
+    abra_core::blend::blend(&radial_gradient(width, height, &gradient, center, (40.0, 12.0), 33.0)).apply(&mut expected);
+    let edges = radial_gradient_deferred(width, height, &gradient, center, (40.0, 12.0), 33.0);
+    let made = blended(&photo, &edges, BlendMode::Normal, 1.0);
+    let worst = made.rgba().iter().zip(expected.rgba()).map(|(a, e)| a.abs_diff(*e)).max().unwrap_or(0);
+    assert!(worst <= 2, "turned: the GPU differs from the CPU by {worst}");
+
     // A chain of two stays one run and still matches.
-    let edges = radial_gradient_deferred(width, height, &gradient, center, radius);
+    let edges = radial_gradient_deferred(width, height, &gradient, center, radius, 0.0);
     let twice = blended(&blended(&photo, &edges, BlendMode::Normal, 1.0), &picture, BlendMode::Normal, 0.3);
     let mut by_hand = photo.clone();
-    abra_core::blend::blend(&radial_gradient(width, height, &gradient, center, radius)).apply(&mut by_hand);
+    abra_core::blend::blend(&radial_gradient(width, height, &gradient, center, radius, 0.0)).apply(&mut by_hand);
     abra_core::blend::blend(&picture).with_opacity(0.3).apply(&mut by_hand);
     let worst = twice.rgba().iter().zip(by_hand.rgba()).map(|(a, e)| a.abs_diff(*e)).max().unwrap_or(0);
     assert!(worst <= 3, "a chain of two differs by {worst}");
     // Two gradient blends (two opacities) and six with other modes, each the gradient's run and the blend's: sixteen. The
-    // picture blend: one. The chain of two: the gradient's run and then the chain as one run: two.
-    assert_eq!(gpu_runs.load(Ordering::SeqCst), 19, "every one of them ran on the GPU, the chain as one run");
+    // picture blend: one. The turned oval: two. The chain of two: the gradient's run and then the chain as one run: two.
+    assert_eq!(gpu_runs.load(Ordering::SeqCst), 21, "every one of them ran on the GPU, the chain as one run");
     clear_gpu_provider();
     Ok(())
   }
@@ -416,7 +435,7 @@ mod tests {
   #[test]
   fn different_radii_make_an_oval() {
     let gradient = Gradient::from_to(Color::black(), Color::white());
-    let image = radial_gradient(100, 100, &gradient, (50.0, 50.0), (50.0, 25.0));
+    let image = radial_gradient(100, 100, &gradient, (50.0, 50.0), (50.0, 25.0), 0.0);
     // 25 pixels sideways is half way, and so are 12.5 pixels up.
     let side = pixel(&image, 75, 50)[0] as i32;
     let up = pixel(&image, 50, 37)[0] as i32;
@@ -424,10 +443,19 @@ mod tests {
   }
 
   #[test]
+  fn a_quarter_turn_swaps_the_axes() {
+    let gradient = Gradient::from_to(Color::black(), Color::white());
+    let turned = radial_gradient(100, 100, &gradient, (50.0, 50.0), (40.0, 20.0), 90.0);
+    let upright = radial_gradient(100, 100, &gradient, (50.0, 50.0), (20.0, 40.0), 0.0);
+    let worst = turned.rgba().iter().zip(upright.rgba()).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
+    assert!(worst <= 1, "{worst}");
+  }
+
+  #[test]
   fn an_empty_image_or_zero_radius_does_not_panic() {
     let gradient = Gradient::from_to(Color::black(), Color::white());
-    radial_gradient(0, 0, &gradient, (0.0, 0.0), (1.0, 1.0));
-    let image = radial_gradient(4, 4, &gradient, (2.0, 2.0), (0.0, 0.0));
+    radial_gradient(0, 0, &gradient, (0.0, 0.0), (1.0, 1.0), 0.0);
+    let image = radial_gradient(4, 4, &gradient, (2.0, 2.0), (0.0, 0.0), 0.0);
     assert_eq!(pixel(&image, 0, 0), [255, 255, 255, 255]);
   }
 }

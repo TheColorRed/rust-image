@@ -59,6 +59,9 @@ codegen-units = 1
 
 [workspace.dependencies]
 rayon = { version = "1.12.0" }
+# Fast compression and hashing for the tiles of pictures kept on disk (`abra-core` `TileStore`).
+lz4_flex = { version = "0.11.3" }
+xxhash-rust = { version = "0.8.12", features = ["xxh3"] }
 rand = { version = "0.10.3" }
 ndarray = { version = "0.17.2", features = ["rayon"] }
 wgpu = { version = "30.0.1" }

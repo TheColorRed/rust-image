@@ -1,8 +1,9 @@
 import { ResizeTarget } from '@abra/core/canvas';
 import { Fill } from '@abra/core/fill';
+import { gaussianBlur } from '@abra/core/filters';
 import type { Rect } from '@abra/core/geometry';
 import { Image, ImageFormat, type ImageLike } from '@abra/core/image';
-import { Mask, TransformAlgorithm } from '@abra/core/mask';
+import { Mask, TransformAlgorithm, type MaskLike } from '@abra/core/mask';
 import { transform } from '@abra/core/transform';
 import { app, areaMask, areaSpots, owning, type Keep, type StabilityParams, type StabilityService } from '@alakazam/sdk';
 
@@ -15,6 +16,8 @@ export const MAX_SENT_PIXELS = 2048 * 2048;
 const MAX_ASPECT = 2.5;
 /** How far Bedrock grows and softens a mask's edge (its `grow_mask` default), in the pixels sent. */
 const GROW = 5;
+/** The same for something new, which needs a wider fade to settle into the photo (Bedrock takes at most 20). */
+const GROW_NEW = 15;
 
 /**
  * Calls one Stability AI service through the app (`app.cloud.stability`) and gives the picture it made, as base64. The tools here build each
@@ -76,8 +79,8 @@ export async function edit(
 }
 
 /** The part of the photo to send for an area: the circled part with room around it, so the model sees what it has to fit in with. */
-function boxAround(bounds: Rect, width: number, height: number): Rect {
-  const margin = Math.max(128, Math.round(Math.max(bounds.width, bounds.height) / 2));
+function boxAround(bounds: Rect, width: number, height: number, room: number): Rect {
+  const margin = Math.max(128, Math.round(Math.max(bounds.width, bounds.height) * room));
   let left = bounds.x - margin;
   let top = bounds.y - margin;
   let right = bounds.x + bounds.width + margin;
@@ -100,10 +103,19 @@ function boxAround(bounds: Rect, width: number, height: number): Rect {
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
+/** `mask` grown by `radius` and then faded over about as far, so what is pasted through it has no edge to see. */
+function feathered(mask: MaskLike, radius: number, keep: Keep): MaskLike {
+  const picture = keep(keep(mask.dilated(radius)).toImage());
+  keep(gaussianBlur(radius)).apply(picture);
+  return keep(Mask.fromImage(picture));
+}
+
 /**
  * Has `service` redraw the circled `area` of `photo` (Inpaint, Erase), with `params` for what to draw. Only a box round the area is sent,
  * at full size when it fits, and only the circled part of the answer (with the soft edge the service adds round it) is taken, so the rest of
  * the photo keeps its own pixels.
+ *
+ * `adding` is for putting something new there: the service sees more of the photo (to copy its light), and the answer is pasted with a wider, softer edge.
  */
 export async function redrawArea(
   service: StabilityService,
@@ -111,11 +123,13 @@ export async function redrawArea(
   photo: ImageLike,
   area: number[][][],
   keep: Keep,
+  { adding = false } = {},
 ): Promise<ImageLike | undefined> {
+  const grow = adding ? GROW_NEW : GROW;
   const mask = areaMask(area, photo.width(), photo.height(), keep);
   const bounds = mask.bounds(0);
   if (!bounds) return undefined;
-  const box = boxAround(bounds, photo.width(), photo.height());
+  const box = boxAround(bounds, photo.width(), photo.height(), adding ? 1 : 0.5);
   const patch = keep(photo.cropped(box.x, box.y, box.width, box.height));
   const patchMask = keep(mask.cropped(box));
   const [picture, maskPicture] = await Promise.all([
@@ -126,9 +140,10 @@ export async function redrawArea(
       return keep(sized.toImage()).writeBase64Async(ImageFormat.Png, undefined);
     })(),
   ]);
-  const data = await call(service, { ...params, image: picture.data, mask: maskPicture, grow_mask: GROW, output_format: 'jpeg' });
+  const data = await call(service, { ...params, image: picture.data, mask: maskPicture, grow_mask: grow, output_format: 'jpeg' });
   const made = await received(data, box.width, box.height, keep);
-  const blend = keep(patchMask.dilated(Math.ceil(GROW / picture.scale)));
+  const edge = Math.ceil(grow / picture.scale);
+  const blend = adding ? feathered(patchMask, Math.ceil(edge / 2), keep) : keep(patchMask.dilated(edge));
   blend.fillImage(patch, keep(Fill.image(made)));
   const result = keep(photo.clone());
   result.drawImageAt(patch, [box.x, box.y]);

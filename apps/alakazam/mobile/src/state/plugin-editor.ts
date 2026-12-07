@@ -36,6 +36,11 @@ export const pluginEditorCanvas$ = pluginEditorCanvas.asObservable();
 export const pluginEditorPreviewError = new BehaviorSubject<string | null>(null);
 export const pluginEditorPreviewError$ = pluginEditorPreviewError.asObservable();
 
+/** Whether the preview has drawn what the plugin last made: false from the moment a new canvas or a change is handed to it until it has drawn a
+ * frame of it. Whatever is slow and can wait (writing the project's picture) waits for it, so it does not take the GPU's time from the preview. */
+export const pluginEditorSettled = new BehaviorSubject(true);
+export const pluginEditorSettled$ = pluginEditorSettled.asObservable();
+
 /** Whether `previewCanvas` is still making a canvas, which the preview shows with a spinner over the canvas it has until the new one arrives. */
 export const pluginEditorBuilding = new BehaviorSubject(false);
 export const pluginEditorBuilding$ = pluginEditorBuilding.asObservable();

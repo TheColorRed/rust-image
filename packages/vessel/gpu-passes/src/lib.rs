@@ -46,6 +46,62 @@ pub struct GpuAux {
   pub rgba: std::sync::Arc<[u8]>,
 }
 
+/// Where the runtime writes timing lines (a shader compiled for the first time, and how long it took), or nowhere. An application sets it to find
+/// where the time of a slow start goes.
+#[cfg(feature = "runtime")]
+static TRACE_SINK: std::sync::RwLock<Option<fn(&str)>> = std::sync::RwLock::new(None);
+
+/// Sets where the runtime writes timing lines, or turns them off with `None`.
+#[cfg(feature = "runtime")]
+pub fn set_trace_sink(p_sink: Option<fn(&str)>) {
+  *TRACE_SINK.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = p_sink;
+}
+
+/// Writes a timing line when there is somewhere to write it.
+#[cfg(feature = "runtime")]
+pub(crate) fn trace(p_message: impl FnOnce() -> String) {
+  let sink = *TRACE_SINK.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+  if let Some(sink) = sink {
+    sink(&p_message());
+  }
+}
+
+/// A picture that stays on the GPU: what a run of passes made, kept as a texture so a pass of another run can read it
+/// ([`GpuPass::with_aux_texture`]) without it ever being copied back to the CPU and uploaded again. Only the runtime that made it knows
+/// what is inside, so this crate describes it without wgpu; cloning shares the texture.
+#[derive(Clone)]
+pub struct GpuTexture {
+  /// Width in pixels.
+  pub width: u32,
+  /// Height in pixels.
+  pub height: u32,
+  handle: std::sync::Arc<dyn std::any::Any + Send + Sync>,
+}
+
+impl GpuTexture {
+  /// A picture of `p_width` x `p_height` pixels held by `p_handle`, which the runtime that reads it knows how to open.
+  pub fn new(p_width: u32, p_height: u32, p_handle: impl std::any::Any + Send + Sync) -> GpuTexture {
+    GpuTexture { width: p_width, height: p_height, handle: std::sync::Arc::new(p_handle) }
+  }
+
+  /// What [`new`](Self::new) was given, when it is a `T`.
+  pub fn handle<T: std::any::Any>(&self) -> Option<&T> {
+    self.handle.downcast_ref::<T>()
+  }
+}
+
+impl std::fmt::Debug for GpuTexture {
+  fn fmt(&self, p_formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    write!(p_formatter, "GpuTexture({}x{})", self.width, self.height)
+  }
+}
+
+impl PartialEq for GpuTexture {
+  fn eq(&self, p_other: &GpuTexture) -> bool {
+    std::sync::Arc::ptr_eq(&self.handle, &p_other.handle)
+  }
+}
+
 /// One compute shader dispatch over the whole image.
 ///
 /// The shader must use the bindings: 0 = input `texture_2d<f32>`, 1 = output
@@ -77,6 +133,8 @@ pub struct GpuPass {
   pub uniforms: Vec<u8>,
   /// A small texture bound at binding 3.
   pub aux: Option<GpuAux>,
+  /// A picture that is already on the GPU, bound at binding 3 in the place of `aux` (a pass has one or the other).
+  pub aux_texture: Option<GpuTexture>,
   /// Also binds, at binding 4, the image as it was before the first pass of the effect this pass belongs to. Used by
   /// a pass that combines an effect's result with its input, such as a masked blend.
   pub base: bool,
@@ -105,6 +163,7 @@ impl GpuPass {
       shader: p_shader,
       uniforms: p_uniforms.into(),
       aux: None,
+      aux_texture: None,
       base: false,
       window: false,
       reach: 0.0,
@@ -146,6 +205,12 @@ impl GpuPass {
   /// Adds an auxiliary texture, bound at binding 3.
   pub fn with_aux(mut self, p_aux: GpuAux) -> GpuPass {
     self.aux = Some(p_aux);
+    self
+  }
+
+  /// Adds a picture that is already on the GPU, bound at binding 3, so it is not copied to the CPU and uploaded again.
+  pub fn with_aux_texture(mut self, p_texture: GpuTexture) -> GpuPass {
+    self.aux_texture = Some(p_texture);
     self
   }
 }

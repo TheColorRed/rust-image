@@ -28,9 +28,10 @@ const controlPreloads = new Map<string, PreloadFunction>();
 /** The background preloads (see `SliderControl.preload`) that have started and not finished, so each is started once for a photo. */
 const running = new Set<PreloadFunction>();
 /**
- * How many background preloads run at once. Each loads several models, and the device runs out of memory when they all load together.
+ * How many background preloads run at once. Each loads several models, and two together (the face models and the hair's edge model)
+ * were the peak at which Android killed the app, so they run one after another.
  */
-const MAX_BACKGROUND_PRELOADS = 2;
+const MAX_BACKGROUND_PRELOADS = 1;
 /** Preloads waiting for a free slot in `running`; each asks for its control's preload again when it is called. */
 const waiting: Array<() => void> = [];
 const startWaiting = () => {
@@ -197,6 +198,23 @@ export const preloadFor = (
     }
   }
   return held;
+};
+
+/**
+ * Frees every size of what the preloads made that is wider than `ANALYSIS_WIDTH`: the full-size copies a full-size render or a save
+ * asked for. A mask at full size is a byte per pixel (about 12 MB on a 12-megapixel photo, and a face alone has eight), and keeping
+ * them for the whole session was one reason Android killed the app. The screen-size and thumbnail copies stay, and a full-size copy is
+ * made again from the analysis when the next full-size render needs it, which is a resize and runs no model.
+ */
+export const releaseFullSizePreloads = () => {
+  for (const [preload, byWidth] of preloads) {
+    const analysis = analyses.get(preload);
+    for (const [width, held] of byWidth) {
+      if (width <= ANALYSIS_WIDTH || held === analysis) continue;
+      free(held);
+      byWidth.delete(width);
+    }
+  }
 };
 
 /** A monotonically changing id for the current photo's preload work. A worker can check it to stop work after the editor changes photos. */

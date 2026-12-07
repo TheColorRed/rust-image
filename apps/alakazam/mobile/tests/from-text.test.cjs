@@ -33,6 +33,10 @@ test('an amount in percent goes on the slider in its own range', () => {
   assert.deepEqual(edit('action-median', { amount: 30 }), { slider: 'action-median', value: 2 });
   // A strength from 0 to 1.
   assert.deepEqual(edit('action-thermal', { amount: 25 }), { slider: 'action-thermal', value: 0.25 });
+  // "Set it to 0.2" is a fraction of the whole, as 20 percent is; a whole 1 is still 1 percent.
+  assert.deepEqual(edit('action-thermal', { amount: 0.2 }), { slider: 'action-thermal', value: 0.2 });
+  assert.deepEqual(edit('action-contrast', { amount: -0.5 }), { slider: 'action-contrast', value: -50 });
+  assert.deepEqual(edit('action-thermal', { amount: 1 }), { slider: 'action-thermal', value: 0.01 });
 });
 
 test('a slider of several values changes only the place that was read', () => {
@@ -41,21 +45,50 @@ test('a slider of several values changes only the place that was read', () => {
   assert.deepEqual(edit('action-exposure', { amount: -100 }), { slider: 'action-exposure', set: { 0: -5 } });
   assert.deepEqual(edit('action-faded-film', { amount: 40 }), { slider: 'action-faded-film', set: { 0: 0.4 } });
   // Bright & Dark Areas: what was said about each, and only that.
-  assert.deepEqual(edit('action-highlights-shadows', { dark: 30 }), { slider: 'action-highlights-shadows', set: { 1: 30 } });
-  assert.deepEqual(edit('action-highlights-shadows', { bright: -20, dark: 40 }), { slider: 'action-highlights-shadows', set: { 0: -20, 1: 40 } });
+  assert.deepEqual(edit('action-highlights-shadows', { dark: 30 }), {
+    slider: 'action-highlights-shadows',
+    set: { 1: 30 },
+  });
+  assert.deepEqual(edit('action-highlights-shadows', { bright: -20, dark: 40 }), {
+    slider: 'action-highlights-shadows',
+    set: { 0: -20, 1: 40 },
+  });
 });
 
 test('a count and a turn are read as what they are', () => {
   assert.deepEqual(edit('action-posterize', { colors: 3.4 }), { slider: 'action-posterize', value: 3 });
-  assert.deepEqual(edit('action-rotate-right', { degrees: 180 }), { actions: ['action-rotate-right', 'action-rotate-right'] });
+  assert.deepEqual(edit('action-rotate-right', { degrees: 180 }), {
+    actions: ['action-rotate-right', 'action-rotate-right'],
+  });
   assert.deepEqual(edit('action-rotate-left', { degrees: -90 }), { actions: ['action-rotate-left'] });
-  assert.deepEqual(edit('action-rotate-right', { degrees: 270 }), { actions: ['action-rotate-left'] }, 'three turns one way are one the other way');
+  assert.deepEqual(
+    edit('action-rotate-right', { degrees: 270 }),
+    { actions: ['action-rotate-left'] },
+    'three turns one way are one the other way',
+  );
   assert.equal(edit('action-rotate-right', { degrees: 360 }), undefined, 'a whole turn changes nothing');
+  assert.deepEqual(edit('action-scale', { amount: 100 }), { slider: 'action-scale', value: 200 }, 'double the size');
+  assert.deepEqual(edit('action-scale', { amount: -50 }), { slider: 'action-scale', value: 50 }, 'half the size');
+  assert.deepEqual(
+    edit('action-scale', { amount: -100 }),
+    { slider: 'action-scale', value: 25 },
+    'keeps the smallest usable image size',
+  );
+  assert.deepEqual(
+    edit('action-scale', { amount: 400 }),
+    { slider: 'action-scale', value: 200 },
+    'limits memory growth when scaling up',
+  );
 });
 
 test('words that name no setting make no edit', () => {
   for (const [key, control] of controls) {
-    if (control.fromText) assert.equal(control.fromText.edit({}, () => undefined), undefined, key);
+    if (control.fromText)
+      assert.equal(
+        control.fromText.edit({}, () => undefined),
+        undefined,
+        key,
+      );
   }
 });
 
@@ -89,14 +122,27 @@ test("a photo tool with a dialog takes its settings from the dialog's fields, an
       ['prompt', 'text', 'New color: Its new color, like "bright red"'],
     ],
   );
-  assert.deepEqual(fromText.edit({ select: 'the girls bikini', prompt: 'yellow' }, () => undefined), {
-    tool: 'alakazam.ai-tools.recolor',
-    answers: { select: 'the girls bikini', prompt: 'yellow' },
-  });
-  assert.equal(fromText.edit({ select: 'the girls bikini' }, () => undefined), undefined, 'no color, so it only opens');
+  assert.deepEqual(
+    fromText.edit({ select: 'the girls bikini', prompt: 'yellow' }, () => undefined),
+    {
+      tool: 'alakazam.ai-tools.recolor',
+      answers: { select: 'the girls bikini', prompt: 'yellow' },
+    },
+  );
+  assert.equal(
+    fromText.edit({ select: 'the girls bikini' }, () => undefined),
+    undefined,
+    'no color, so it only opens',
+  );
   // A tool that needs a circle on the photo, or a picture, cannot run from words.
   assert.equal(askFromText({ ...recolor, panel: 'area' }), undefined);
-  assert.equal(askFromText({ ...recolor, photo: { ask: { button: 'Go', fields: [{ kind: 'picture', name: 'style', label: 'Style' }] } } }), undefined);
+  assert.equal(
+    askFromText({
+      ...recolor,
+      photo: { ask: { button: 'Go', fields: [{ kind: 'picture', name: 'style', label: 'Style' }] } },
+    }),
+    undefined,
+  );
 });
 
 test('a shape asked for crops to it, and only to a fixed shape', () => {
@@ -107,7 +153,13 @@ test('a shape asked for crops to it, and only to a fixed shape', () => {
 
 test("title bars take the person's words and a look, and hide the ready-made sub text under a title of their own", () => {
   const { loadTs, anything } = require('./load-ts.cjs');
-  const natives = ['@abra/core/blend', '@abra/core/color', '@abra/core/image', '@abra/core/sprites', '@abra/core/table'];
+  const natives = [
+    '@abra/core/blend',
+    '@abra/core/color',
+    '@abra/core/image',
+    '@abra/core/sprites',
+    '@abra/core/table',
+  ];
   const { decodeWords, STRIPE_AT } = loadTs('effects/stripe-overlay.ts', {
     ...Object.fromEntries(natives.map(name => [name, anything])),
     '@/src/lib/fonts/text-image': anything,
@@ -128,13 +180,58 @@ test('a color read from words is laid on the sliders as a swatch of that color w
   const { loadTs } = require('./load-ts.cjs');
   const swatches = loadTs('lib/project/edit-sections/swatches.ts', {});
   const { swatchesOf } = swatches;
-  const { colorFromText } = loadTs('lib/project/edit-sections/from-text.ts', { '@/src/lib/project/edit-sections/swatches': swatches });
+  const { colorFromText } = loadTs('lib/project/edit-sections/from-text.ts', {
+    '@/src/lib/project/edit-sections/swatches': swatches,
+  });
   const values = (hue, saturation, brightness) => [hue, undefined, undefined, saturation, brightness];
   const lipstick = colorFromText({ slider: 'slider-lipstick', description: 'the color of the lipstick', values });
   const [red] = swatchesOf([{ label: 'Red', color: '#cc1122' }], values);
-  assert.deepEqual(lipstick.edit({ color: '#cc1122' }, () => undefined), {
-    slider: 'slider-lipstick',
-    set: { 0: red.values[0], 3: red.values[3], 4: red.values[4] },
+  assert.deepEqual(
+    lipstick.edit({ color: '#cc1122' }, () => undefined),
+    {
+      slider: 'slider-lipstick',
+      set: { 0: red.values[0], 3: red.values[3], 4: red.values[4] },
+    },
+  );
+  assert.equal(
+    lipstick.edit({ color: 'red' }, () => undefined),
+    undefined,
+    'only a color in #rrggbb',
+  );
+});
+
+test('a slider of several settings takes all that were read in one edit, the later part winning a shared place', () => {
+  const { loadTs } = require('./load-ts.cjs');
+  const swatches = loadTs('lib/project/edit-sections/swatches.ts', {});
+  const { amountFromText, colorFromText, combinedFromText } = loadTs('lib/project/edit-sections/from-text.ts', {
+    '@/src/lib/project/edit-sections/swatches': swatches,
   });
-  assert.equal(lipstick.edit({ color: 'red' }, () => undefined), undefined, 'only a color in #rrggbb');
+  const values = (hue, saturation, brightness) => [hue, undefined, undefined, saturation, brightness];
+  const blush = combinedFromText(
+    colorFromText({ slider: 'blush', description: 'color', values }),
+    amountFromText({ slider: 'blush', name: 'size', description: 'size', min: 0.5, max: 3, at: 1 }),
+    amountFromText({ slider: 'blush', name: 'colorfulness', description: 'vivid', min: 0, max: 1, at: 3 }),
+  );
+  assert.deepEqual(
+    blush.settings.map(setting => setting.name),
+    ['color', 'size', 'colorfulness'],
+  );
+  const edit = blush.edit({ color: '#cc1122', size: 50, colorfulness: 20 }, () => undefined);
+  assert.equal(edit.slider, 'blush');
+  assert.equal(edit.set[1], 1.75);
+  assert.equal(edit.set[3], 0.2, 'the amount asked for wins over the one from the color');
+  assert.deepEqual(
+    blush.edit({ size: 0 }, () => undefined),
+    { slider: 'blush', set: { 1: 0.5 } },
+  );
+  assert.equal(
+    blush.edit({}, () => undefined),
+    undefined,
+  );
+  assert.throws(() =>
+    combinedFromText(
+      amountFromText({ slider: 'a', description: '', min: 0, max: 1 }),
+      amountFromText({ slider: 'a', description: '', min: 0, max: 1 }),
+    ),
+  );
 });

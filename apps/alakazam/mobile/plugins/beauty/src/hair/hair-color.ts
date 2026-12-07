@@ -86,33 +86,23 @@ type Tones = { low: number; middle: number; high: number };
 /** What `tonesOf` found for each hair, which only changes with the hair, kept while the sliders move. */
 const toneCache = new WeakMap<object, Tones>();
 
-/** The tones of the pixels of `image`, counting each by `weights` (the hair mask over it), as the Color blend's luma. */
-const tonesOf = (hair: MaskLike, image: { rgba(): ArrayBuffer }, weights: ArrayBuffer): Tones => {
+/**
+ * The tones of the hair in `image` where `mask` (the same size) covers it, as brightness from 0 to 1, found by the library in Rust:
+ * no pixels are copied into JavaScript. Pixels the mask covers at least half count, which leaves out the soft edge where the
+ * background shows through. Kept for each `hair` mask, because they only change with the hair.
+ */
+const tonesOf = (hair: MaskLike, image: ImageLike, mask: MaskLike): Tones => {
   const known = toneCache.get(hair);
   if (known) return known;
-  const pixels = new Uint8Array(image.rgba());
-  const weight = new Uint8Array(weights);
-  const counts = new Float64Array(256);
-  let total = 0;
-  for (let at = 0; at < weight.length; at++) {
-    if (!weight[at]) continue;
-    const light = 0.299 * pixels[at * 4] + 0.587 * pixels[at * 4 + 1] + 0.114 * pixels[at * 4 + 2];
-    counts[Math.round(light)] += weight[at];
-    total += weight[at];
-  }
-  /** The tone that this share of the hair is darker than. */
-  const darkerThan = (share: number) => {
-    let seen = 0;
-    for (let tone = 0; tone < 256; tone++) {
-      seen += counts[tone];
-      if (seen >= share * total) return tone / 255;
-    }
-    return 1;
-  };
-  const found = total ? { low: darkerThan(LOW_TONE), middle: darkerThan(0.5), high: darkerThan(HIGH_TONE) } : { low: 0, middle: 0.5, high: 1 };
+  const covered = mask.bounds(HALF_COVERED);
+  const at = (share: number) => mask.brightnessPercentile(image, share, HALF_COVERED) / 255;
+  const found = covered ? { low: at(LOW_TONE), middle: at(0.5), high: at(HIGH_TONE) } : { low: 0, middle: 0.5, high: 1 };
   toneCache.set(hair, found);
   return found;
 };
+
+/** The mask value above which a pixel counts as hair for its tones: covered at least half. */
+const HALF_COVERED = 127;
 
 /**
  * Colors the hair of the person in `context`, or of everyone when it names none, on `sheet`, which becomes a layer over the photo.
@@ -259,7 +249,7 @@ export const applyHairColor = (
     // The tones: gray, then each pixel is `(tone - start) / range`, which puts the hair's middle tone in the middle of 0 to 1 and its
     // darkest and lightest strands near the ends. The start is taken away first and the gain applied after, so nothing is cut off by the
     // gain; a start below 0 is added instead (very dark hair).
-    const { low, middle, high } = tonesOf(region, image, here.values());
+    const { low, middle, high } = tonesOf(region, image, here);
     // The pixels along the edge are a mix of hair and what is behind it, and coloring such a pixel from its own color leaves a gray rim of
     // the old color. So each is laid over the hair's color near it, as much as it is not hair: `hair * share + hair color * (1 - share)`.
     if (foreground) {

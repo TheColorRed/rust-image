@@ -224,6 +224,11 @@ impl FocusGeometry {
   pub fn with_rotation(&self, value: f32) -> Arc<FocusGeometry> {
     Arc::new(FocusGeometry(self.0.with_rotation(value)))
   }
+
+  /// How strong the blur around this area is, from 0 to 1 of the full blur. Defaults to 1.
+  pub fn with_strength(&self, value: f32) -> Arc<FocusGeometry> {
+    Arc::new(FocusGeometry(self.0.with_strength(value)))
+  }
 }
 
 /// The blur applied outside the focus area of a focus blur.
@@ -254,9 +259,14 @@ pub fn focus_blur() -> Arc<FocusBlur> {
 
 #[uniffi::export]
 impl FocusBlur {
-  /// Where the focus area sits and how its edge fades.
-  pub fn with_geometry(&self, geometry: Arc<FocusGeometry>) -> Arc<FocusBlur> {
-    Arc::new(FocusBlur(self.0.clone().with_geometry(geometry.0)))
+  /// Where the focus areas sit and how their edges fade. Every area stays sharp, and with none the whole image is blurred.
+  pub fn with_geometries(&self, geometries: Vec<Arc<FocusGeometry>>) -> Arc<FocusBlur> {
+    Arc::new(FocusBlur(self.0.clone().with_geometries(geometries.iter().map(|geometry| geometry.0))))
+  }
+
+  /// Takes color away outside the focus areas, from 0 (the default) to 1 (gray).
+  pub fn with_desaturation(&self, amount: f32) -> Arc<FocusBlur> {
+    Arc::new(FocusBlur(self.0.clone().with_desaturation(amount)))
   }
 
   /// The shape of the focus area. Defaults to a circle.
@@ -672,15 +682,15 @@ mod tests {
         handle_and_library(
           |i| {
             focus_blur()
-              .with_geometry(
-                FocusGeometry::new()
+              .with_geometries(
+                vec![FocusGeometry::new()
                   .with_center_x(0.3)
                   .with_center_y(0.6)
                   .with_radius(0.5)
                   .with_sharpness(0.4)
                   .with_midpoint(0.4)
                   .with_aspect_ratio(0.2)
-                  .with_rotation(15.0),
+                  .with_rotation(15.0)],
               )
               .with_shape(FocusShape::Diamond)
               .with_blur(BlurType::Gaussian(gaussian_blur(3.0)))
@@ -688,15 +698,15 @@ mod tests {
           },
           |e| {
             blur::focus_blur()
-              .with_geometry(
-                blur::FocusGeometry::new()
+              .with_geometries(
+                [blur::FocusGeometry::new()
                   .with_center_x(0.3)
                   .with_center_y(0.6)
                   .with_radius(0.5)
                   .with_sharpness(0.4)
                   .with_midpoint(0.4)
                   .with_aspect_ratio(0.2)
-                  .with_rotation(15.0),
+                  .with_rotation(15.0)],
               )
               .with_shape(FocusShape::Diamond)
               .with_blur(blur::gaussian_blur(3.0))

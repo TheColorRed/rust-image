@@ -2,10 +2,9 @@
 // colors, divided by the weights' sum where there are weights, then un-premultiplied and rounded. The window does not widen when the
 // image shrinks, as on the CPU. Pixels past the edges are transparent.
 //
-// The file is put in front of a shader (`concat!` with `include_str!`), which has its own uniforms and `main`.
-
-@group(0) @binding(0) var input_tex: texture_2d<f32>;
-@group(0) @binding(1) var output_tex: texture_storage_2d<rgba8unorm, write>;
+// The file is put in front of a shader (`concat!` with `include_str!`), which has its own uniforms and `main`, and after a file that
+// declares `texel`, which says which texture the samplers read: `sampling_input.wgsl` (the shader's input) or `sampling_top.wgsl` (the
+// texture at binding 3).
 
 const PI: f32 = 3.14159265358979;
 
@@ -45,14 +44,6 @@ fn weight(kernel: u32, t: f32) -> f32 {
     return cubic(t);
   }
   return lanczos3(t);
-}
-
-// The pixel at `at` as its four values, 0 to 255, or transparent past the edges.
-fn texel(at: vec2<i32>, dims: vec2<i32>) -> vec4<f32> {
-  if (at.x < 0 || at.y < 0 || at.x >= dims.x || at.y >= dims.y) {
-    return vec4<f32>(0.0);
-  }
-  return round(textureLoad(input_tex, at, 0) * 255.0);
 }
 
 // The pixel with its color multiplied by its alpha (0 to 1), as `[r * a, g * a, b * a, a]`.

@@ -4,6 +4,9 @@ import { ImagePreview, type AbraImage } from '@alakazam/mobile';
 import { BehaviorSubject } from 'rxjs';
 import { release } from '@/src/lib/native/native-handles';
 
+/** How many screen frames a hidden view waits for the GPU to draw the new image before it is shown anyway. */
+const REVEAL_WAIT_FRAMES = 10;
+
 type Open = {
   sourceKey: string;
   /** The size of the photo; only its proportions matter, for laying the view out. */
@@ -26,6 +29,8 @@ type Open = {
 export class LiveRenderer {
   private open: Open | null = null;
   private activityVersion = 0;
+  /** The animation frame waiting for a drawn frame before the view is shown, if any. */
+  private reveal: number | null = null;
 
   /** Changes whenever a new live interaction starts, so an older committed frame cannot hide it. */
   get activity(): number {
@@ -85,12 +90,31 @@ export class LiveRenderer {
     const open = this.open;
     if (!open) return;
     try {
+      // A view that is hidden still holds the last frame it drew (the untouched photo, on a first drag), so showing it at once would
+      // flash that frame. It is shown once the frame for this image has been drawn.
+      const hidden = this.surface.value === null;
+      const drawnBefore = hidden ? Number(open.preview.framesDrawn()) : 0;
       open.display.replaceWith(image as AbraImage);
       // A tool can change the shape of the photo (a rotation swaps width and height), so the size on screen follows what is drawn.
       open.width = image.width();
       open.height = image.height();
       open.preview.refresh();
-      this.publish(open);
+      this.cancelReveal();
+      if (!hidden) {
+        this.publish(open);
+        return;
+      }
+      let waited = 0;
+      const wait = () => {
+        this.reveal = null;
+        // The cap keeps a view that never reports a frame from staying hidden.
+        if (this.open !== open || (Number(open.preview.framesDrawn()) === drawnBefore && ++waited < REVEAL_WAIT_FRAMES)) {
+          if (this.open === open) this.reveal = requestAnimationFrame(wait);
+          return;
+        }
+        this.publish(open);
+      };
+      this.reveal = requestAnimationFrame(wait);
     } catch (error) {
       warn('live', ` could not update the preview:`, error);
     }
@@ -102,11 +126,18 @@ export class LiveRenderer {
    * flash that image for a frame before the new effects reach it.
    */
   hide() {
+    this.cancelReveal();
     this.surface.next(null);
+  }
+
+  private cancelReveal() {
+    if (this.reveal !== null) cancelAnimationFrame(this.reveal);
+    this.reveal = null;
   }
 
   /** Lets go of the preview and the GPU connection. */
   release() {
+    this.cancelReveal();
     this.activityVersion++;
     const open = this.open;
     this.open = null;

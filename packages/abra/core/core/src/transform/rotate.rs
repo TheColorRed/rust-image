@@ -8,7 +8,7 @@ use super::{
 };
 
 /// The shader that rotates on the GPU, with the samplers it shares with resizing in front. See the comments in the files.
-const ROTATE_SHADER: &str = concat!(include_str!("./sampling.wgsl"), include_str!("./rotate.wgsl"));
+const ROTATE_SHADER: &str = concat!(include_str!("./sampling_input.wgsl"), include_str!("./sampling.wgsl"), include_str!("./rotate.wgsl"));
 
 /// The part of the rotated canvas that becomes the output, and the size it is drawn at.
 struct RotateWindow {

@@ -1,14 +1,7 @@
 import { Color } from '@abra/core/color';
 import { gaussianBlur } from '@abra/core/filters';
 import { Falloff, Mask, type MaskLike } from '@abra/core/mask';
-import {
-  belongsTo,
-  derivedFor,
-  owning,
-  paintSheet,
-  type Painting,
-  type ToolContext,
-} from '@alakazam/sdk';
+import { belongsTo, derivedFor, owning, paintSheet, type Painting, type ToolContext } from '@alakazam/sdk';
 
 const DOWN_TO_MOUTH = 0.4;
 /** How far out from the eye's middle (away from the middle of the face), in eye widths, the blush's middle is moved. */

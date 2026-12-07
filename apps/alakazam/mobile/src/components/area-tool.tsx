@@ -12,6 +12,7 @@ import {
 } from '@/src/state/draw-area';
 import Eraser from 'lucide-react-native/icons/eraser';
 import Minus from 'lucide-react-native/icons/minus';
+import Pipette from 'lucide-react-native/icons/pipette';
 import Pencil from 'lucide-react-native/icons/pencil';
 import Plus from 'lucide-react-native/icons/plus';
 import { useEffect, useMemo } from 'react';
@@ -26,7 +27,8 @@ export function useDrawAreaHint(): string | null {
   const target = useObservable(areaTarget$, areaTarget.value);
   const drawing = useObservable(areaDrawKey$, areaDrawKey.value);
   const mode = useObservable(areaDrawMode$, areaDrawMode.value);
-  return target && drawing === target.key ? target.hint[mode] : null;
+  if (!target || drawing !== target.key) return null;
+  return mode === 'pick' ? (target.pick?.hint ?? null) : target.hint[mode];
 }
 
 /**
@@ -57,7 +59,8 @@ export function DrawAreaButtons() {
   }, []);
 
   if (!target) return null;
-  const active = drawing === target.key;
+  const picking = drawing === target.key && mode === 'pick';
+  const active = drawing === target.key && !picking;
   // "+", "−" and Clear only edit an area that is already drawn. "Draw area" starts the first one.
   const editable = target.canDraw && areaRings(drawn, target.key).length > 0;
   // "Draw area" turns drawing on and off, so the photo can be panned and zoomed in between. While it is on, a loop makes a new area in
@@ -74,6 +77,25 @@ export function DrawAreaButtons() {
 
   return (
     <View style={styles.group}>
+      {target.pick && (
+        <>
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityState={{ checked: picking }}
+            accessibilityLabel={target.pick.label}
+            style={[styles.segment, picking && styles.on]}
+            hitSlop={8}
+            onPress={() => {
+              areaDrawMode.next(picking ? 'new' : 'pick');
+              areaDrawKey.next(picking ? null : target.key);
+            }}
+          >
+            <Pipette color={ICON} size={16} />
+            <Text style={styles.label}>{target.pick.label}</Text>
+          </Pressable>
+          <View style={styles.divider} />
+        </>
+      )}
       <Pressable
         accessibilityRole="switch"
         accessibilityState={{ checked: active, disabled: !target.canDraw }}

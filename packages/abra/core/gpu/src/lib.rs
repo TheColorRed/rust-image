@@ -10,7 +10,9 @@ pub use gpu_passes::{
   Frame, GpuContext, LiveRenderer, PresentOptions, Presenter, Regions, TileOptions, TiledRenderer, Window, context, present, renderer, tiles,
 };
 
-use abra_core::image::gpu::{GpuPass, GpuProcessor, GpuProvider, GpuSession, register_gpu_provider, register_warmup};
+use abra_core::image::gpu::{
+  GpuPass, GpuProcessor, GpuProvider, GpuSession, GpuTexture, ResidentProvider, register_gpu_provider, register_resident_provider, register_warmup,
+};
 use abra_core::transform::{ResizeTarget, transform};
 use abra_core::Size;
 use std::sync::{Mutex, OnceLock};
@@ -27,6 +29,7 @@ pub fn register() {
     process,
     new_session,
   });
+  register_resident_provider(ResidentProvider { run: process_resident, upload: upload_picture });
   // Resizing and rotating compile big shaders, which cost the first photo to be scaled or turned about half a second. Warming them up
   // compiles them now, while the app starts. Other crates add theirs with `register_warmup`. A warm-up also starts the GPU context.
   register_warmup(|| transform().with_size(ResizeTarget::Exact(Size::new(1, 1))).passes(2, 2));
@@ -80,11 +83,31 @@ fn process(p_effects: &[Vec<GpuPass>], p_width: u32, p_height: u32, p_pixels: &[
   let ctx = context().ok_or("no GPU adapter available")?;
   let mut renderer = take_renderer(ctx, p_width, p_height);
   let result = renderer.process(p_effects, p_width, p_height, p_pixels).map_err(|e| e.to_string());
+  renderer.release_textures();
   let mut idle = idle_renderers().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
   if idle.len() < MAX_IDLE_RENDERERS {
     idle.push(renderer);
   }
   result
+}
+
+/// [`process`] that keeps the result on the GPU as a picture instead of reading it back.
+fn process_resident(p_effects: &[Vec<GpuPass>], p_width: u32, p_height: u32, p_pixels: Option<&[u8]>) -> Result<GpuTexture, String> {
+  let ctx = context().ok_or("no GPU adapter available")?;
+  let mut renderer = take_renderer(ctx, p_width, p_height);
+  let result = renderer.process_resident(p_effects, p_width, p_height, p_pixels).map_err(|e| e.to_string());
+  renderer.release_textures();
+  let mut idle = idle_renderers().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+  if idle.len() < MAX_IDLE_RENDERERS {
+    idle.push(renderer);
+  }
+  result
+}
+
+/// Puts pixels on the GPU as a picture of their own.
+fn upload_picture(p_width: u32, p_height: u32, p_pixels: &[u8]) -> Result<GpuTexture, String> {
+  let ctx = context().ok_or("no GPU adapter available")?;
+  gpu_passes::renderer::upload_picture(ctx, p_width, p_height, p_pixels).map_err(|e| e.to_string())
 }
 
 fn new_session() -> Result<Box<dyn GpuSession>, String> {

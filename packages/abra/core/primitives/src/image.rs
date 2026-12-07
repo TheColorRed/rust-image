@@ -63,9 +63,11 @@ pub struct Image {
   resolution: Resolution,
   /// Names these pixels: a number no other image or change has had, so two images with the same one hold the same pixels.
   version: u64,
+  /// The version this image had when it was made by [`Image::new`], so it can say it has not changed since: every pixel is transparent black.
+  blank_version: u64,
   /// What higher crates worked out from the pixels (see [`Image::derived`]). Clones share it, and it starts empty again
   /// whenever the pixels change.
-  derived: Arc<Mutex<Vec<(TypeId, Arc<dyn Any + Send + Sync>)>>>,
+  derived: Arc<Mutex<Vec<(TypeId, Arc<OnceLock<Arc<dyn Any + Send + Sync>>>)>>>,
 }
 
 /// The last version handed out. Starts at 1, so 0 is never a version.
@@ -83,6 +85,12 @@ impl Image {
     self.derived = Arc::default();
   }
 
+  /// Whether every pixel is transparent black because the image was made by [`Image::new`] and has not been changed since, known without looking
+  /// at the pixels. A caller that would copy the image somewhere (to the GPU, say) can make a blank one there instead.
+  pub fn is_blank(&self) -> bool {
+    self.deferred.is_none() && self.version == self.blank_version
+  }
+
   /// A number that names these pixels. It is the same for an image and its clones, and different after any change to the
   /// pixels, size or recipe (also after the image is replaced by another), so a caller that drew an image can tell with one
   /// comparison whether it has to draw it again. It only ever says "different", never how.
@@ -90,25 +98,29 @@ impl Image {
     self.version
   }
 
+  /// Lets go of the value of type `T` kept with these pixels, if there is one, so it is made again if it is asked for. Clones share what is kept, so
+  /// this is for all of them. Whoever already has the value keeps it for as long as they hold it.
+  pub fn forget_derived<T: Any + Send + Sync>(&self) {
+    self.derived.lock().unwrap().retain(|(id, _)| *id != TypeId::of::<T>());
+  }
+
   /// Something worked out from these pixels, made by `p_make` the first time it is asked for and kept until the pixels change
   /// (a smaller copy of the image, say). Clones of an image share it. One value is kept for each type `T`.
   pub fn derived<T: Any + Send + Sync>(&self, p_make: impl FnOnce(&Image) -> T) -> Arc<T> {
-    let find = || {
-      let derived = self.derived.lock().unwrap();
-      derived.iter().find(|(id, _)| *id == TypeId::of::<T>()).map(|(_, value)| Arc::clone(value))
-    };
-    let value = find().unwrap_or_else(|| {
-      // Made without holding the lock, so whatever it makes may ask for other derived values of this image.
-      let made: Arc<dyn Any + Send + Sync> = Arc::new(p_make(self));
+    // The place for this type's value is found (or made) under the lock, and the value is made in it after the lock is let go, so whatever it
+    // makes may ask for other derived values of this image. Two threads that ask at once do not both make it: the second waits for the first.
+    let slot = {
       let mut derived = self.derived.lock().unwrap();
       match derived.iter().find(|(id, _)| *id == TypeId::of::<T>()) {
-        Some((_, existing)) => Arc::clone(existing),
+        Some((_, slot)) => Arc::clone(slot),
         None => {
-          derived.push((TypeId::of::<T>(), Arc::clone(&made)));
-          made
+          let slot = Arc::new(OnceLock::new());
+          derived.push((TypeId::of::<T>(), Arc::clone(&slot)));
+          slot
         }
       }
-    });
+    };
+    let value = Arc::clone(slot.get_or_init(|| Arc::new(p_make(self)) as Arc<dyn Any + Send + Sync>));
     value.downcast::<T>().expect("a derived value is stored under its own type")
   }
 }
@@ -124,6 +136,7 @@ impl Image {
     let width = p_width.try_into().ok().unwrap_or(0);
     let height = p_height.try_into().ok().unwrap_or(0);
     let colors = Arc::new(Array1::zeros(width as usize * height as usize * 4));
+    let version = Self::next_version();
     Image {
       width,
       height,
@@ -131,7 +144,8 @@ impl Image {
       deferred: None,
       anti_aliasing_level: 4,
       resolution: Resolution::default(),
-      version: Self::next_version(),
+      version,
+      blank_version: version,
       derived: Arc::default(),
     }
   }
@@ -539,6 +553,50 @@ impl_scalar_op!(Div, div, /, "Divide each RGB channel by a scalar value.");
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn two_threads_asking_for_a_derived_value_at_once_make_it_once() {
+    let image = Image::new(2, 2);
+    let made = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+      for _ in 0..4 {
+        scope.spawn(|| {
+          image.derived(|_| {
+            made.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            7u32
+          });
+        });
+      }
+    });
+    assert_eq!(made.load(std::sync::atomic::Ordering::SeqCst), 1, "the others waited for the first to finish making it");
+  }
+
+  #[test]
+  fn a_forgotten_derived_value_is_made_again_when_it_is_asked_for() {
+    let image = Image::new(2, 2);
+    let clone = image.clone();
+    assert_eq!(*image.derived(|_| 1u32), 1);
+    clone.forget_derived::<u32>();
+    assert_eq!(*image.derived(|_| 2u32), 2, "forgotten through the clone, for the image too");
+    image.forget_derived::<u8>();
+    assert_eq!(*image.derived(|_| 3u32), 2, "forgetting a value that is not kept changes nothing else");
+  }
+
+  #[test]
+  fn an_image_is_blank_only_while_it_is_as_new_made_it() {
+    let mut image = Image::new(4, 3);
+    assert!(image.is_blank());
+    assert!(image.clone().is_blank(), "a copy of a blank image is blank");
+    image.set_rgba(vec![1u8; 4 * 3 * 4]);
+    assert!(!image.is_blank(), "a change to the pixels ends it");
+    let mut cleared = Image::new(2, 2);
+    cleared.clear_color(Color::from_rgba(0, 0, 0, 0));
+    assert!(!cleared.is_blank(), "even a change that leaves the pixels as they were is a change");
+    assert!(!Image::new_from_color(2, 2, Color::from_rgba(5, 6, 7, 255)).is_blank());
+    assert!(!Image::new_from_pixels(1, 1, &[0u8, 0, 0, 0], crate::Channels::RGBA).is_blank());
+    assert!(!Image::from_deferred(2, 2, Arc::new(Counting { made: Default::default(), pixels: vec![0; 16] })).is_blank());
+  }
 
   /// A recipe that counts how many times it is made and can be told to make the wrong amount.
   #[derive(Debug)]

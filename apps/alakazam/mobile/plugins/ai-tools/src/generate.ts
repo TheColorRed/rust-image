@@ -2,6 +2,20 @@ import { app, toolKey, type EditControl } from '@alakazam/sdk';
 import { edit, redrawArea } from './stability';
 
 const TOOL_KEY = toolKey('generate');
+/** Added to what the person typed, so what is made fits the photo instead of looking stuck on. */
+const FITTING_IN = [
+  'in exactly the same style and medium as the rest of the picture',
+  'same direction, softness and color of light and shading',
+  'shadow like the others in the scene where it touches the ground',
+  'same perspective, scale, depth of field, sharpness and texture',
+  'same colors and contrast as its surroundings',
+  'surroundings unchanged',
+].join(', ');
+// No style words here (cartoon, glossy, ...): the picture may be a drawing or a painting, and what is added has to match it.
+const NOT_FITTING_IN = [
+  'mismatched style, mismatched lighting, pasted on, floating, shadowless, halo',
+  'duplicate, extra people, extra objects, new buildings, distorted text',
+].join(', ');
 
 /** AI > Generate: circle part of the photo, say what to put there, and Stability AI Inpaint makes it. */
 export default (): EditControl => ({
@@ -29,7 +43,8 @@ export default (): EditControl => ({
     return edit(
       TOOL_KEY,
       { notice: 'Generating', detail: prompt, failure: 'Could not make it' },
-      (photo, keep) => redrawArea('inpaint', { prompt }, photo, area, keep),
+      (photo, keep) =>
+        redrawArea('inpaint', { prompt: `${prompt}, ${FITTING_IN}`, negative_prompt: NOT_FITTING_IN }, photo, area, keep, { adding: true }),
       area,
     );
   },

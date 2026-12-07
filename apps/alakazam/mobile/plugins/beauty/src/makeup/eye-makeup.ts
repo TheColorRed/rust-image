@@ -1,6 +1,9 @@
+import { LinearGradientEffect } from '@abra/core/adjustments';
 import { Color } from '@abra/core/color';
 import { gaussianBlur } from '@abra/core/filters';
-import { Mask, TransformAlgorithm, type MaskLike } from '@abra/core/mask';
+import { Gradient } from '@abra/core/gradient';
+import { Image } from '@abra/core/image';
+import { ColumnSide, Mask, TransformAlgorithm, type MaskLike } from '@abra/core/mask';
 import { belongsTo, derivedFor, owning, paintSheet, type Painting, type ToolContext } from '@alakazam/sdk';
 
 type EyeMakeup = 'eyeliner' | 'eyeshadow' | 'brow-bone' | 'under-eye';
@@ -32,16 +35,41 @@ const EDGE_GAIN = 2;
 /** How far towards the middle of the face (the nose bridge) a region may reach from its eye: this fraction of the way. */
 const TOWARDS_MIDDLE = 0.75;
 
+/**
+ * A mask that is `0` at `zeroAt` and `255` at `fullAt` (points `[x, y]` in pixels), and holds those values beyond them, so it
+ * changes from one to the other along the line between the two. It is a linear gradient drawn on a black picture.
+ */
+const ramp = (
+  width: number,
+  height: number,
+  zeroAt: [number, number],
+  fullAt: [number, number],
+  keep: <V>(value: V) => V,
+): MaskLike => {
+  const picture = keep(Image.newFromColor(width, height, keep(Color.fromRgb(0, 0, 0))));
+  const gradient = keep(Gradient.fromTo(keep(Color.fromRgb(0, 0, 0)), keep(Color.fromRgb(255, 255, 255))));
+  // A pixel is sampled at its middle, so the line is moved half a pixel to put a ramp on whole rows and columns.
+  keep(LinearGradientEffect.between(gradient, [zeroAt[0] + 0.5, zeroAt[1] + 0.5], [fullAt[0] + 0.5, fullAt[1] + 0.5])).apply(
+    picture,
+  );
+  return keep(Mask.fromImage(picture));
+};
+
 /** A vertical band with feathered top and bottom edges, used to avoid a visible crop line across the eyelid. */
-const featheredBand = (width: number, height: number, top: number, bottom: number, feather: number): MaskLike => {
-  const values = new Uint8Array(width * height);
+const featheredBand = (
+  width: number,
+  height: number,
+  top: number,
+  bottom: number,
+  feather: number,
+  keep: <V>(value: V) => V,
+): MaskLike => {
   const safeFeather = Math.max(1, feather);
-  for (let y = 0; y < height; y += 1) {
-    const fromTop = Math.min(1, Math.max(0, (y - top) / safeFeather));
-    const fromBottom = Math.min(1, Math.max(0, (bottom - y) / safeFeather));
-    values.fill(Math.round(255 * Math.min(fromTop, fromBottom)), y * width, (y + 1) * width);
-  }
-  return Mask.fromValues(width, height, values.buffer);
+  return keep(
+    ramp(width, height, [0, top], [0, top + safeFeather], keep).minimum(
+      ramp(width, height, [0, bottom], [0, bottom - safeFeather], keep),
+    ),
+  );
 };
 
 /**
@@ -92,30 +120,21 @@ const eyeField = (
       ),
     ),
   ).apply(blurredImage);
-  const peak = new Uint8Array(keep(Mask.fromImage(blurredImage)).values()).reduce((most, value) => Math.max(most, value), 1);
+  // The brightest value of the spread eye (at least 1, so a blank one is not divided by nothing).
+  const peak = Math.max(1, keep(Mask.fromImage(blurredImage)).brightnessPercentile(blurredImage, 1, 0));
   blurredImage.mul(255 / peak);
   const field = keep(keep(Mask.fromImage(blurredImage)).subtracted(eye));
 
-  let limits: MaskLike = keep(Mask.fromValues(width, height, new Uint8Array(width * height).fill(255).buffer));
+  let limits: MaskLike = keep(keep(Mask.empty(width, height)).inverted());
   // The highest a region goes: just under the eyebrow, along its lower edge, so the color never runs up over the brow. In each
   // column, only below where the eyebrow ends (and a small gap), and softened. Columns past the eyebrow take the nearest column's
   // edge. A region that reaches down (the under eye) has no use for it.
   const brow = eyebrows && keep(eyebrows.cropped(crop));
   const hasBrow = !!brow && !!brow.bounds(0);
   if (hasBrow && (kind === 'eyeshadow' || kind === 'brow-bone')) {
-    const browValues = new Uint8Array(brow.values());
-    const bottoms = Array.from({ length: width }, (_, x) => {
-      for (let y = height - 1; y >= 0; y -= 1) if (browValues[y * width + x] > 127) return y;
-      return -1;
-    });
-    for (let x = 1; x < bottoms.length; x += 1) if (bottoms[x] < 0) bottoms[x] = bottoms[x - 1];
-    for (let x = bottoms.length - 2; x >= 0; x -= 1) if (bottoms[x] < 0) bottoms[x] = bottoms[x + 1];
     const gap = Math.round(bounds.height * 0.25);
-    const belowValues = new Uint8Array(width * height);
-    for (let x = 0; x < bottoms.length; x += 1) {
-      for (let y = Math.max(0, bottoms[x] + gap); y < height; y += 1) belowValues[y * width + x] = 255;
-    }
-    const belowImage = keep(keep(Mask.fromValues(width, height, belowValues.buffer)).toImage());
+    const below = keep(brow.beyondCovered(ColumnSide.Below, 127, gap));
+    const belowImage = keep(below.toImage());
     keep(gaussianBlur(Math.max(1.5, bounds.height * 0.35))).apply(belowImage);
     limits = keep(limits.minimum(keep(Mask.fromImage(belowImage))));
   }
@@ -124,25 +143,15 @@ const eyeField = (
     const bandTop = hasBrow ? 0 : Math.max(0, bounds.y - bounds.height * 1.1 * fullest);
     const bandBottom = Math.min(height, bounds.y + bounds.height * 0.45);
     limits = keep(
-      limits.minimum(keep(featheredBand(width, height, bandTop, bandBottom, Math.max(2, bounds.height * 0.5)))),
+      limits.minimum(featheredBand(width, height, bandTop, bandBottom, Math.max(2, bounds.height * 0.5), keep)),
     );
   } else if (kind === 'brow-bone') {
     if (!hasBrow) return undefined;
     // Only above the eye: in each column, down to where the eye starts. The bottom edge is the eye's own upper edge, so the
     // region arches with the eye and the lid under it stays clear. Columns past the corners take the nearest column's edge.
-    const eyeValues = new Uint8Array(eye.values());
-    const tops = Array.from({ length: width }, (_, x) => {
-      for (let y = 0; y < height; y += 1) if (eyeValues[y * width + x] > 127) return y;
-      return -1;
-    });
-    for (let x = 1; x < tops.length; x += 1) if (tops[x] < 0) tops[x] = tops[x - 1];
-    for (let x = tops.length - 2; x >= 0; x -= 1) if (tops[x] < 0) tops[x] = tops[x + 1];
     const overlap = Math.round(bounds.height * 0.1);
-    const aboveValues = new Uint8Array(width * height);
-    for (let x = 0; x < tops.length; x += 1) {
-      for (let y = 0; y < Math.min(height, tops[x] + overlap); y += 1) aboveValues[y * width + x] = 255;
-    }
-    const aboveImage = keep(keep(Mask.fromValues(width, height, aboveValues.buffer)).toImage());
+    const above = keep(eye.beyondCovered(ColumnSide.Above, 127, overlap));
+    const aboveImage = keep(above.toImage());
     keep(gaussianBlur(Math.max(1.5, bounds.height * 0.3))).apply(aboveImage);
     limits = keep(limits.minimum(keep(Mask.fromImage(aboveImage))));
   } else if (kind === 'under-eye') {
@@ -150,7 +159,9 @@ const eyeField = (
     const bandTop = Math.max(0, bounds.y + bounds.height * 0.45);
     const bandBottom = Math.min(height, bounds.y + bounds.height * (0.45 + 1.7 * fullest));
     limits = keep(
-      limits.minimum(keep(featheredBand(width, height, bandTop, bandBottom, Math.max(2, bounds.height * 0.55 * fullest)))),
+      limits.minimum(
+        featheredBand(width, height, bandTop, bandBottom, Math.max(2, bounds.height * 0.55 * fullest), keep),
+      ),
     );
   }
 
@@ -165,21 +176,21 @@ const eyeField = (
   }
 
   // Keep it on this eye's side of the middle of the face, stopping short of it so the two eyes' regions never meet over the nose
-  // bridge, with a soft edge so there is no line. Every row is the same, so one is made and copied down.
+  // bridge, with a soft edge so there is no line.
   const eyeMiddle = eyeBounds.x + eyeBounds.width / 2;
   const before = eyeMiddle < midline;
   const edge = eyeMiddle + (midline - eyeMiddle) * TOWARDS_MIDDLE - left;
   const soft = Math.max(2, eyeBounds.width * 0.6);
-  const sideRow = new Uint8Array(width);
-  for (let x = 0; x < width; x += 1) {
-    sideRow[x] = Math.round(255 * Math.min(1, Math.max(0, (before ? edge - x : x - edge) / soft + 0.5)));
-  }
-  const sideValues = new Uint8Array(width * height);
-  for (let y = 0; y < height; y += 1) sideValues.set(sideRow, y * width);
-  limits = keep(limits.minimum(keep(Mask.fromValues(width, height, sideValues.buffer))));
+  // The edge is the column where it is half shown, and it is shown fully `soft / 2` before it and not at all `soft / 2` past it.
+  const sideZero: [number, number] = [before ? edge + soft / 2 : edge - soft / 2, 0];
+  const sideFull: [number, number] = [before ? edge - soft / 2 : edge + soft / 2, 0];
+  limits = keep(limits.minimum(ramp(width, height, sideZero, sideFull, keep)));
 
   const at = { x: left, y: top };
-  return { field: field.placed(eyes.width(), eyes.height(), at), limits: limits.placed(eyes.width(), eyes.height(), at) };
+  return {
+    field: field.placed(eyes.width(), eyes.height(), at),
+    limits: limits.placed(eyes.width(), eyes.height(), at),
+  };
 };
 
 /**
@@ -199,7 +210,6 @@ const regionAt = (
   image.mul(EDGE_GAIN);
   return keep(Mask.fromImage(image)).minimum(limits);
 };
-
 
 /**
  * Paints the color of a hue (0 to 1 along `Gradient.hue()`), as colorful as `saturation` and as bright as `brightness` (both 0 to
@@ -234,7 +244,11 @@ export const applyEyeMakeup = (
             const mask = preloaded[name] as MaskLike | undefined;
             if (!mask || shrink === 1) return mask;
             return own(
-              mask.resized(Math.round(mask.width() * shrink), Math.round(mask.height() * shrink), TransformAlgorithm.Bilinear),
+              mask.resized(
+                Math.round(mask.width() * shrink),
+                Math.round(mask.height() * shrink),
+                TransformAlgorithm.Bilinear,
+              ),
             );
           };
           const eye = atWorkSize(key);

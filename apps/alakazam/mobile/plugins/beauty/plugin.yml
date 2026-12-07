@@ -1,7 +1,7 @@
 ﻿$schema: https://alakazam-image-editor.s3.us-east-1.amazonaws.com/plugins/plugin.schema.json
 id: alakazam.beauty
 name: Beauty
-version: 1.2.2
+version: 1.2.4
 description: Beauty and makeup controls for the Beauty tab.
 
 dependencies:
@@ -16,7 +16,7 @@ contributes:
       items:
         - path: Even Skin Tone
           entry: skin/skin-even-out.js
-          examples:
+          assistant_phrases:
             - even out my skin
             - fix blotchy skin
             - make my skin one color
@@ -24,9 +24,14 @@ contributes:
             - my skin looks patchy
             - balance my complexion
             - fix uneven skin color
+            - clean girl skin
+            - no makeup look
+            - make my complexion look even
+            - reduce the patches of different color on my face
+            - balance the red and pale areas on my skin
         - path: Tan
           entry: skin/skin-tan.js
-          examples:
+          assistant_phrases:
             - give me a tan
             - make my skin more bronze
             - sun-kissed skin
@@ -34,9 +39,14 @@ contributes:
             - golden tanned skin
             - add a summer glow
             - make my skin darker like a tan
+            - bronzed
+            - beach glow
+            - make me look sun-kissed
+            - add a natural warm tan
+            - give my skin a deeper golden tone
         - path: Lighten and Darken
           entry: skin/skin-tone.js
-          examples:
+          assistant_phrases:
             - make my skin lighter
             - make my skin darker
             - change my skin tone
@@ -46,9 +56,12 @@ contributes:
             - adjust how light or dark my skin is
             - fairer skin
             - make me a shade lighter
+            - darken only my face
+            - change how light my complexion looks
+            - make my skin a shade deeper
         - path: Smooth
           entry: skin/skin-smooth.js
-          examples:
+          assistant_phrases:
             - smooth my skin
             - soften wrinkles
             - make the skin look softer
@@ -57,11 +70,17 @@ contributes:
             - younger looking skin
             - airbrush my face
             - reduce skin texture and pores
+            - glass skin
+            - flawless skin
+            - porcelain skin
+            - smooth out fine texture on my face
+            - make pores less visible
+            - soften the lines in my skin
     - root: Beauty
       items:
         - path: Teeth Whitening
           entry: retouch/teeth-whitening.js
-          examples:
+          assistant_phrases:
             - whiten my teeth
             - make the teeth brighter
             - my teeth look yellow
@@ -69,18 +88,26 @@ contributes:
             - remove stains from teeth
             - whiter teeth
             - clean up my teeth color
+            - hollywood smile
+            - pearly whites
+            - remove the yellow tint from my smile
+            - make my teeth look cleaner and whiter
+            - brighten stained teeth
         - path: Red Eye
           entry: retouch/red-eye.js
-          examples:
+          assistant_phrases:
             - fix red eyes
             - remove red eye from the flash
             - the eyes are glowing red
             - red eye correction
             - my eyes look red in the photo
             - fix the red pupils
+            - remove the flash reflection that made my eyes red
+            - correct red-eye in this portrait
+            - make the pupils normal colored instead of red
         - path: Blemish
           entry: retouch/blemish.js
-          examples:
+          assistant_phrases:
             - remove a pimple
             - hide the acne
             - clean up spots on the skin
@@ -89,9 +116,14 @@ contributes:
             - blemish removal
             - take away a small mark on my face
             - clear up my skin
+            - clear skin
+            - zap the pimple
+            - remove one small skin spot
+            - cover this blemish naturally
+            - clean up a zit without changing the rest of my face
         - path: Hair
           entry: hair/hair.js
-          examples:
+          assistant_phrases:
             - change hair color
             - dye my hair blonde
             - make the hair darker
@@ -100,11 +132,16 @@ contributes:
             - add highlights to my hair
             - hair color
             - platinum blonde hair
+            - go blonde
+            - ginger hair
+            - try a different hair color
+            - make my hair a new color
+            - change dark hair to blonde
     - root: Beauty/Makeup
       items:
         - path: Lipstick
           entry: makeup/lipstick.js
-          examples:
+          assistant_phrases:
             - red lipstick
             - change lip color
             - make her lips pink
@@ -112,18 +149,26 @@ contributes:
             - darker lips
             - nude lipstick
             - put lipstick on her
+            - bold lip
+            - red lip look
+            - make my mouth a different color
+            - add a colored lipstick shade
+            - change the color on my lips
         - path: Lip Liner
           entry: makeup/lip-liner.js
-          examples:
+          assistant_phrases:
             - outline the lips
             - add lip liner
             - make the lips look fuller
             - define the edge of the lips
             - sharper lip outline
             - line my lips
+            - make the border around my lips clearer
+            - give my mouth a defined outline
+            - sharpen the shape of my lips with liner
         - path: Eyeliner
           entry: makeup/eyeliner.js
-          examples:
+          assistant_phrases:
             - add eyeliner
             - darker eye outline
             - winged eyeliner
@@ -131,9 +176,14 @@ contributes:
             - cat eye
             - a thick dark line along the lashes
             - make my eyes stand out with liner
+            - winged liner
+            - sharp liner
+            - add a dark wing at the outer eye
+            - draw a line around my eyes
+            - define my lash line with makeup
         - path: Eyeshadow
           entry: makeup/eyeshadow.js
-          examples:
+          assistant_phrases:
             - add eyeshadow
             - color the eyelids
             - smoky eyes
@@ -141,18 +191,26 @@ contributes:
             - put some color above my eyes
             - gold eyeshadow
             - eye makeup on the lids
+            - smoky eye
+            - glam eye look
+            - put colored makeup on my eyelids
+            - add a smoky color around my eyes
+            - give my eyelids shimmer or color
         - path: Brow Highlight
           entry: makeup/brow-highlight.js
-          examples:
+          assistant_phrases:
             - highlight under the brows
             - brighten the brow bone
             - lift the eyebrows
             - make my brows look higher
             - brow bone highlight
             - open up my eyes under the brows
+            - brighten the area beneath each eyebrow
+            - add light under the brow bone
+            - make the space under my eyebrows glow
         - path: Concealer
           entry: makeup/concealer.js
-          examples:
+          assistant_phrases:
             - hide dark circles
             - cover the bags under my eyes
             - add concealer
@@ -160,9 +218,13 @@ contributes:
             - I look tired around the eyes
             - hide the shadows on my face
             - cover dark spots
+            - hide the eye bags
+            - brighten the shadows beneath my eyes
+            - cover redness and dark areas on my face
+            - make the tired areas under my eyes look even
         - path: Blush
           entry: makeup/blush-control.js
-          examples:
+          assistant_phrases:
             - add blush to the cheeks
             - rosy cheeks
             - pink cheeks
@@ -170,9 +232,18 @@ contributes:
             - flushed cheeks
             - peach blush
             - make my face look less pale with blush
+            - rosy glow
+            - cheeky blush
+            - add pink to the apples of my cheeks
+            - make my cheeks look naturally flushed
+            - put a soft rosy color on my face
+            - make the blush stronger
+            - make the blush softer
+            - make the blush bigger
+            - make the blush more subtle
         - path: Highlighter
           entry: makeup/highlighter.js
-          examples:
+          assistant_phrases:
             - add highlighter
             - make my cheekbones glow
             - dewy glowing skin
@@ -180,9 +251,14 @@ contributes:
             - glowy makeup
             - add a glow to my face
             - strobing
+            - glow up
+            - dewy skin
+            - brighten and shine on my cheekbones
+            - add a luminous highlight to my face
+            - make the high points of my face glow
         - path: Face Shaping
           entry: makeup/face-shaping.js
-          examples:
+          assistant_phrases:
             - contour my face
             - slim down my cheeks
             - sharpen the jawline
@@ -191,39 +267,45 @@ contributes:
             - add contour
             - chiseled face
             - reshape my face
+            - contour
+            - snatched
+            - sculpted cheekbones
+            - make my face look more defined
+            - add shadows to shape my cheeks and jaw
+            - sculpt the sides of my face with makeup
 
 files:
   - path: skin/skin-even-out.js
-    sha256: 2e27bed2315b28c489d8bf6f154acfa6c5016601471c6416f9c040c83b4d6c83
+    sha256: 5490a46a4f760d8a6878610f4c1fe59b970b579197b54a4749e19b890e40dc69
   - path: skin/skin-tan.js
-    sha256: c0202e549ce65abc719b9cb3f91c9e1f629a9167b944721eb755dd333e991511
+    sha256: c08bc62dc51e98cfba9870a5a53c59aff0828af8eb22e01b8c055f0b10ab8b37
   - path: skin/skin-tone.js
-    sha256: 5ce1cbc39eb2d7d1a2dc078ba014574c8ad231a8b479050cef5fd578f39ebae9
+    sha256: 3015ac04de8833c4ba2b95512bc66ffb4a52898c6a3d9c35f06a7da863c5682d
   - path: skin/skin-smooth.js
-    sha256: 6d4d4cec3562715375510f1b38ea4add6de643b0af3710eb4e52ed7365d60f6b
+    sha256: ed39b469da9cb67f0414583bafc34b9cb0cf13ea1eead4ed300a9d062372fde2
   - path: retouch/teeth-whitening.js
-    sha256: b7c50448a95cd0518abb105a51477dfcfab4a8999a3cb67271258b787e19d8a1
+    sha256: 9a4eb4833398685d5932eb4eb598495f232cd0aeea911a15f00cd2b62692b4d8
   - path: retouch/red-eye.js
-    sha256: 81619ced13a916435125092a40a0d2db3e90f4892ee31a8ddd0412644a1bb4d0
+    sha256: f01edc7cb65ba4255394deeb28f1ad13106af63d739dcc84e2a4b9262f47e2be
   - path: retouch/blemish.js
-    sha256: 6249eedf74fde70d004c15bb0b6df407057a31432e57e80d0d44a789c66f1275
+    sha256: 97c654de7dd068511a29c9470654c1fcf223333ae06e45dcc1d34496ad7a0268
   - path: hair/hair.js
-    sha256: 93651c59c8c1384b95e1a552a8861b9abe9c01595a00dffecfc9a3a50268115b
+    sha256: c29e3a57eb353c22eeacddd48afcbac1c7278f65f61b9e54b11a90ae29f3f833
   - path: makeup/lipstick.js
-    sha256: febbca910d8d789b8558e0584d01c3bfbacfecd6f982a679f56dbf517e631ee9
+    sha256: 4757c375533347cc89ecad14314444db0176bae71fd633dd2757ce15bb938c55
   - path: makeup/lip-liner.js
-    sha256: 990fa72cd8dc6fecf4c4e2f20b9cff22770c6fc6e9400e92b4cd2ad3c2b41992
+    sha256: 6b79f7be17d1920c7203785e91872a49910256b9551fdb4bdb0ca5fa5ced6ffd
   - path: makeup/eyeliner.js
-    sha256: 25446f7e7ab8dc1ae7529c4901cc3ecfd7108702c1348aeb55707d708201c772
+    sha256: 69c676a74550e0e2598708efc6a2302c91a744d73e7b1f577531b7f13e84c8c1
   - path: makeup/eyeshadow.js
-    sha256: 156dbab7e047d3e722fd367eec6d430c8bdb829637a8c56fa30040320c7dd586
+    sha256: 7fe47e7812d47ce6a54ffe4e34fb6fde639ec74e9c4c0e26da59e53572d6d9cc
   - path: makeup/brow-highlight.js
-    sha256: c94c07ba8a7cfe56a7dca1f9d9c1ecf0864fee2ba6b1fdda7e596634de19090c
+    sha256: 36aaf859143d77cc9d7df9b38820050b3636fa75625acd66ccc0ab3b3adb87ff
   - path: makeup/concealer.js
-    sha256: 53de672a64980028909b4c41f07d0dc363a733d8b02ec3b01fa491f03d12074d
+    sha256: a690bc3f8452f24984424b56951e0c5ac0ad5a2a468ac88188fb248cef102de4
   - path: makeup/blush-control.js
-    sha256: 8006e7d75cbf0f0c28d9f8dbedc4c87f1492be56eeec3163bbce9333c63e1ed0
+    sha256: 6e7ee3fbd788445207d5737af4f05f1d218c83e1ade0a2d128a98b83113f4af1
   - path: makeup/highlighter.js
-    sha256: 458580f4ec9c69ea518bd0f8113286cb0f5f9e7a6f407e9f7d557e66635cd1d6
+    sha256: 4cdbbdf9acc6b80eba18450f77071bb8dcf5e573e81e50b98b9504b9664db988
   - path: makeup/face-shaping.js
-    sha256: e85e7334c3669a54a4d0f61c8ac025175f3b915130311b2364ec6ad1678327a0
+    sha256: cafd6b57cb96de925fa1a38fa0be8cb2c7b6c22e6c943fc99773fb276896d73a

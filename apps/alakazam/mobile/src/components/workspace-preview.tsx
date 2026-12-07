@@ -1,4 +1,4 @@
-import { usePreviewCamera } from '@/src/hooks/usePreviewCamera';
+import { previewViewport, usePreviewCamera } from '@/src/hooks/usePreviewCamera';
 import { useOwning } from '@/src/lib/native/native-handles';
 import {
   ensurePreviewPanResponder,
@@ -7,6 +7,9 @@ import {
   previewOrigin,
   previewPanResponder$,
   previewPressed,
+  previewRotationValue,
+  previewScaleValue,
+  previewTranslateValue,
   resetPreviewTransform,
   startPreviewGestures,
   trackPreviewTransform,
@@ -16,7 +19,8 @@ import { useObservable } from 'react-rx';
 import { CircleToZoomOverlay } from '@/src/components/editor/view-controls';
 import { editorGizmos } from '@/src/state/gizmos';
 import { previewCircleMode$ } from '@/src/state/gestures';
-import { pluginEditorCanvas, pluginEditorRedraw$ } from '@/src/state/plugin-editor';
+import { actionTrace } from '@/src/lib/plugins/action-trace';
+import { pluginEditorBuilding, pluginEditorCanvas, pluginEditorRedraw$, pluginEditorSettled } from '@/src/state/plugin-editor';
 import type { CanvasLike } from '@abra/core/canvas';
 import { Gizmos, ImagePreview } from '@alakazam/mobile';
 import { VesselView } from '@vessel/react-native';
@@ -25,7 +29,44 @@ import { StyleSheet, View, type GestureResponderEvent, type LayoutChangeEvent } 
 import { auditTime } from 'rxjs';
 import { warn } from '@/src/lib/log';
 
-type Open = { preview: ImagePreview; canvas: CanvasLike };
+/** The most frames waited for the preview to draw what it was given before it is called drawn anyway (a change that shows nothing new). */
+const SETTLE_FRAMES = 600;
+/** Which wait for a drawn frame is the newest. */
+let settling = 0;
+
+/** Says the preview is not settled until `preview` has drawn a frame after now (and the plugin is done making its canvas), then that it is. The
+ * returned function gives the wait up. */
+const settleOn = (preview: ImagePreview) => {
+  const mine = ++settling;
+  pluginEditorSettled.next(false);
+  let baseline = 0;
+  try {
+    baseline = Number(preview.framesDrawn());
+  } catch {
+    pluginEditorSettled.next(true);
+    return () => {};
+  }
+  let waited = 0;
+  const check = () => {
+    if (mine !== settling) return;
+    try {
+      if ((!pluginEditorBuilding.value && Number(preview.framesDrawn()) > baseline) || ++waited > SETTLE_FRAMES) {
+        pluginEditorSettled.next(true);
+        return;
+      }
+    } catch {
+      pluginEditorSettled.next(true);
+      return;
+    }
+    requestAnimationFrame(check);
+  };
+  requestAnimationFrame(check);
+  return () => {
+    if (mine === settling) pluginEditorSettled.next(true);
+  };
+};
+
+type Open = { preview: ImagePreview; canvas: CanvasLike; size: { width: number; height: number } };
 
 /** How far a finger may move, in pixels, and how long it may stay down, for a touch to still be a tap. */
 const TAP_MOVE = 10;
@@ -44,7 +85,8 @@ export function WorkspacePreview({ canvas }: { canvas: CanvasLike | null }) {
   const areaRef = useRef<ElementRef<typeof View> | null>(null);
   const shown = useRef(canvas);
   shown.current = canvas;
-  const [photo, setPhoto] = useState<{ width: number; height: number } | null>(null);
+  /** The size the canvas has now, when it changed in place after it was opened. It belongs to the canvas it was read from. */
+  const [resized, setResized] = useState<{ canvas: CanvasLike; width: number; height: number } | null>(null);
   const panResponder = useObservable(previewPanResponder$, null);
   const circling = useObservable(previewCircleMode$, false);
   // The loop "Circle to zoom" draws, made once and shared with the controls (see `state/gizmos.ts`).
@@ -62,7 +104,13 @@ export function WorkspacePreview({ canvas }: { canvas: CanvasLike | null }) {
       // moment the box can change while this still holds the freed one; the new canvas arrives next and opens then.
       if (current !== pluginEditorCanvas.value) return null;
       try {
-        return { preview: keep(ImagePreview.fromCanvas(current)) as ImagePreview, canvas: current };
+        const size = { width: current.width(), height: current.height() };
+        const preview = keep(ImagePreview.fromCanvas(current)) as ImagePreview;
+        // A new view shows the whole canvas stretched to the box until it is given the camera, so it is given it now, with the turn, before it
+        // is drawn, and a new canvas does not flash at the size of the screen and then settle.
+        preview.setViewport(...previewViewport(size, box, previewScaleValue.value, previewTranslateValue.value));
+        preview.setRotation(previewRotationValue.value);
+        return { preview, canvas: current, size };
       } catch (failure) {
         warn('preview', 'The preview canvas was freed before it could be shown:', failure);
         return null;
@@ -72,11 +120,16 @@ export function WorkspacePreview({ canvas }: { canvas: CanvasLike | null }) {
     alive,
   );
   baseViewRef.current = open?.preview ?? null;
-
-  // The size of the canvas on show, which the camera fits to the box.
+  // A new view of a new canvas: the first frame it draws is where the change that made it shows up.
   useEffect(() => {
-    setPhoto(canvas ? { width: canvas.width(), height: canvas.height() } : null);
-  }, [canvas]);
+    if (!open) return;
+    actionTrace.expectFrame(open.preview, () => pluginEditorBuilding.value);
+    return settleOn(open.preview);
+  }, [open]);
+
+  // The size of the canvas on show, which the camera fits to the box. It is taken when the view is made, so the camera never has the size of
+  // the canvas before it for a frame.
+  const photo = open ? (resized?.canvas === open.canvas ? resized : open.size) : null;
 
   // The same pinch, pan and turn as the editor's photo: the gestures move the camera, the camera moves the views' viewport.
   usePreviewCamera({ photo, liveShown: null, box, baseView: open?.preview ?? null, liveView: null, baseViewRef });
@@ -104,7 +157,14 @@ export function WorkspacePreview({ canvas }: { canvas: CanvasLike | null }) {
       // still the canvas on show; its size is not asked of a canvas that is not.
       if (!current || !box || current.canvas !== pluginEditorCanvas.value) return;
       const size = { width: current.canvas.width(), height: current.canvas.height() };
-      setPhoto(previous => (previous && previous.width === size.width && previous.height === size.height ? previous : size));
+      setResized(previous =>
+        previous && previous.canvas === current.canvas && previous.width === size.width && previous.height === size.height
+          ? previous
+          : { canvas: current.canvas, ...size },
+      );
+      // A change made in place (a slider) shows when the view that is drawn again draws its next frame.
+      actionTrace.expectFrame(current.preview, () => pluginEditorBuilding.value);
+      settleOn(current.preview);
       current.preview.refresh();
     });
     return () => redraws.unsubscribe();

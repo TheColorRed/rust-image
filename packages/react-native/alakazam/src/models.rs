@@ -139,6 +139,28 @@ pub(crate) fn model_dir() -> PathBuf {
   std::env::temp_dir().join("abra-models")
 }
 
+/// The folder for scratch files, such as the editor's history kept on disk (`TileStore`): the app's private cache, which the
+/// system may clear when the app is not running. Made if it is missing. The first time it is asked for in a run of the app, what an
+/// earlier run left there is deleted: a run that was killed (by Android, for memory) could not delete its own scratch files.
+#[uniffi::export]
+pub fn scratch_dir() -> String {
+  static CLEARED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+  // Android: `files/abra-models` is beside `cache`. iOS and the rest: beside the models, in Caches or the temporary folder.
+  let models = model_dir();
+  let dir = if cfg!(target_os = "android") {
+    models.parent().and_then(|files| files.parent()).map(|app| app.join("cache/abra-scratch"))
+  } else {
+    Some(models.with_file_name("abra-scratch"))
+  }
+  .unwrap_or_else(|| std::env::temp_dir().join("abra-scratch"));
+  CLEARED.get_or_init(|| {
+    // Nothing of this run is in it yet, so everything there is left over. A file that cannot be deleted is only disk.
+    let _ = fs::remove_dir_all(&dir);
+  });
+  let _ = fs::create_dir_all(&dir);
+  dir.to_string_lossy().into_owned()
+}
+
 /// Every downloaded file for `p_role`, found by name so it works without the network. Models are stored as
 /// `<role>-<12 hash characters>.onnx`.
 fn downloaded_files(p_role: &str) -> Vec<fs::DirEntry> {

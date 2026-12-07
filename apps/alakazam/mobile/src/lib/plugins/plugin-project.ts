@@ -13,10 +13,11 @@ import {
   pluginEditorRedraw$,
   pluginEditorSaved,
   pluginEditorSaved$,
+  pluginEditorSettled$,
 } from '@/src/state/plugin-editor';
 import { addPluginProject, projects, updateProject } from '@/src/state/projects';
-import type { CanvasLike } from '@abra/core/canvas';
-import { combineLatest, debounceTime, startWith } from 'rxjs';
+import type { ImageLike } from '@abra/core/image';
+import { combineLatest, debounceTime, filter, map, startWith, switchMap, take } from 'rxjs';
 import { warn } from '@/src/lib/log';
 
 /** The project the open workspace saves into. Empty until the user first picks a picture, so a workspace that is only looked at leaves nothing behind. */
@@ -100,7 +101,7 @@ export function autosavePluginProject(
     items: PluginInspectorItem[],
     picked: Record<string, PickedImage[]>,
     kept: Record<string, unknown>,
-    canvas: CanvasLike | null,
+    image: ImageLike | null,
     drawn: number,
   ) => {
     // No controls means the workspace is still opening or has been cleared, and saving that would erase what the project holds.
@@ -136,16 +137,14 @@ export function autosavePluginProject(
     };
     // The home grid shows the whole result. If the canvas is not made yet or cannot be written, it shows the first picture.
     let resultFile = Object.values(pickers).flat()[0]?.file ?? project.resultFile;
-    if (canvas) {
+    if (image) {
       const name = `result-${Date.now()}.webp`;
-      const image = canvas.asImage();
       try {
-        image.write(toLocalPath(`${project.dir}/${name}`), { quality: RESULT_QUALITY });
+        // On a worker, not the JavaScript thread: the whole result is made (read back from the GPU) and encoded, which takes a good while.
+        await image.writeAsync(toLocalPath(`${project.dir}/${name}`), { quality: RESULT_QUALITY });
         resultFile = name;
       } catch (error) {
         warn('plugins', 'Could not save the plugin project picture:', error);
-      } finally {
-        release(image);
       }
     }
     const saved: Project = {
@@ -161,6 +160,24 @@ export function autosavePluginProject(
     written = snapshot;
   };
 
+  /**
+   * Saves what the workspace holds now, after the saves before it. The picture of the canvas is taken here, at once, and not when its turn comes:
+   * by then the plugin may have let the canvas go, as it does when the workspace closes, and the picture does not need it.
+   */
+  const queueSave = (items: PluginInspectorItem[], picked: Record<string, PickedImage[]>, kept: Record<string, unknown>) => {
+    const count = drawn;
+    let image: ImageLike | null = null;
+    try {
+      image = pluginEditorCanvas.value?.asImage() ?? null;
+    } catch (error) {
+      warn('plugins', 'Could not take the picture of the plugin project:', error);
+    }
+    queue = queue
+      .then(() => save(items, picked, kept, image, count))
+      .catch(error => warn('plugins', 'Could not save the plugin project:', error))
+      .finally(() => release(image));
+  };
+
   // Counts how many times the preview was drawn, so a canvas that changed with nothing else changing is still written.
   let drawn = 0;
   const redraws = pluginEditorRedraw$.subscribe(() => drawn++);
@@ -170,23 +187,20 @@ export function autosavePluginProject(
     pluginEditorSaved$,
     pluginEditorRedraw$.pipe(startWith(undefined)),
   ])
-    .pipe(debounceTime(SAVE_DELAY_MS))
+    .pipe(
+      debounceTime(SAVE_DELAY_MS),
+      // Writing the picture of the whole result makes it, reads it back and encodes it, which takes the GPU from the preview while it is still
+      // drawing what the change made. It waits until the preview has drawn it.
+      switchMap(changed => pluginEditorSettled$.pipe(filter(Boolean), take(1), map(() => changed))),
+    )
     .subscribe(([items, picked, kept]) => {
-      const [canvas, count] = [pluginEditorCanvas.value, drawn];
-      queue = queue.then(() => save(items, picked, kept, canvas, count)).catch(error => warn('plugins', 'Could not save the plugin project:', error));
+      queueSave(items, picked, kept);
     });
 
   return () => {
     redraws.unsubscribe();
     subscription.unsubscribe();
     // The workspace is closing and is about to clear its state, so what the user did in the last moments is written from what is there now.
-    const [items, picked, kept, canvas, count] = [
-      pluginEditorItems.value,
-      pluginEditorPicked.value,
-      pluginEditorSaved.value,
-      pluginEditorCanvas.value,
-      drawn,
-    ];
-    void queue.then(() => save(items, picked, kept, canvas, count)).catch(error => warn('plugins', 'Could not save the plugin project:', error));
+    queueSave(pluginEditorItems.value, pluginEditorPicked.value, pluginEditorSaved.value);
   };
 }

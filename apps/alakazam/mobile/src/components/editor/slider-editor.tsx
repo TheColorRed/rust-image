@@ -71,8 +71,9 @@ export function SliderEditor() {
   }
   const targetKey = adjustmentKey(control.key, selection.selectedId);
   const specs = sliderSpecs(control);
-  // A different control, person or undo state starts the sliders again from what is committed.
-  const resetKey = targetKey + '-' + historyVersion;
+  // A different control, person or undo state starts the sliders again from what is committed. So does a commit that did not come from
+  // these sliders (the Assistant sets a slider from words): the panel's copy is refreshed from the committed value, not left as it was.
+  const resetKey = targetKey + '-' + historyVersion + '-' + JSON.stringify(adjustments[targetKey] ?? null);
   if (sliderState.current.resetKey !== resetKey) {
     sliderState.current = { resetKey, values: sliderValues(control, adjustments[targetKey]) };
   }

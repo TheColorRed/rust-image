@@ -49,7 +49,7 @@ const anything = new Proxy(function () {}, {
 });
 
 /**
- * Loads the app's edit sections as they are, with every control and its examples: the files of `src/lib/project/edit-sections` are their
+ * Loads the app's edit sections as they are, with every control and its assistant phrases: the files of `src/lib/project/edit-sections` are their
  * real code, and so are `REAL`, the plain data and arithmetic that the controls' `fromText` reads (the crop shapes, the title bars' words).
  * Everything else they import is a stand-in, because only the controls are read, never run.
  */

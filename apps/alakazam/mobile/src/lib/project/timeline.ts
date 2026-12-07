@@ -48,16 +48,19 @@ export interface TimelineEntry extends ProjectRecipe {
 export interface Timeline {
   entries: TimelineEntry[];
   cursor: number;
+  /** The edit state before the first step: what a reopened project came with, or what was left when older steps fell off the history. Undoing every step returns to it. */
+  start: ProjectRecipe;
 }
-
-export const emptyTimeline: Timeline = { entries: [], cursor: 0 };
 
 const emptyRecipe = (): ProjectRecipe => ({ adjustments: {}, appliedActions: [] });
 
-/** The edit state after the first `cursor` steps, which is what the controls show and the picture is rendered from. */
-export function recipeAt(entries: readonly TimelineEntry[], cursor: number): ProjectRecipe {
+export const emptyTimeline: Timeline = { entries: [], cursor: 0, start: emptyRecipe() };
+
+/** The edit state after the first `cursor` steps, which is what the controls show and the picture is rendered from. With none applied it is `start`. */
+export function recipeAt(entries: readonly TimelineEntry[], cursor: number, start: ProjectRecipe = emptyRecipe()): ProjectRecipe {
   const last = cursor > 0 ? entries[cursor - 1] : undefined;
-  return last ? { adjustments: { ...last.adjustments }, appliedActions: [...last.appliedActions] } : emptyRecipe();
+  const recipe = last ?? start;
+  return { adjustments: { ...recipe.adjustments }, appliedActions: [...recipe.appliedActions] };
 }
 
 /** The steps that change pixels, which become the base that the edits after them are rendered on. */
@@ -115,14 +118,14 @@ export function pushEntry(
   const replace = replaceLast && timeline.cursor > 0 && timeline.cursor === timeline.entries.length;
   const keep = replace ? timeline.cursor - 1 : timeline.cursor;
   return {
-    timeline: { entries: [...timeline.entries.slice(0, keep), entry], cursor: keep + 1 },
+    timeline: { ...timeline, entries: [...timeline.entries.slice(0, keep), entry], cursor: keep + 1 },
     dropped: timeline.entries.slice(keep),
   };
 }
 
 /** The same timeline with the cursor moved, kept between the first step and the last. */
 export function moveCursor(timeline: Timeline, cursor: number): Timeline {
-  return { entries: timeline.entries, cursor: clamp(cursor, 0, timeline.entries.length) };
+  return { ...timeline, cursor: clamp(cursor, 0, timeline.entries.length) };
 }
 
 export const canUndo = (timeline: Timeline) => timeline.cursor > 0;

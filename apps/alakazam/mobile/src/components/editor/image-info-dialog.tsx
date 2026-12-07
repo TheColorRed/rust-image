@@ -5,6 +5,8 @@ import { people$, people as peopleState } from '@/src/state/analysis';
 import { timeline$ } from '@/src/state/history';
 import { previewSize$ } from '@/src/state/preview';
 import { type EditablePhoto } from '@/src/lib/editor/edit-source';
+import { editedImageSize } from '@/src/lib/editor/edited-image-size';
+import { adjustments, adjustments$, appliedActions, appliedActions$ } from '@/src/state/edits';
 import { editBaseImage$, originalImage$ } from '@/src/state/session';
 import Clipboard from '@react-native-clipboard/clipboard';
 import { useEffect, useMemo, useState } from 'react';
@@ -27,6 +29,8 @@ export function ImageInfoDialog({ photo, visible, onClose }: ImageInfoDialogProp
   const editBase = useObservable(editBaseImage$, null);
   const drawn = useObservable(previewSize$, null);
   const edits = useObservable(timeline$, { entries: [], cursor: 0 }).cursor;
+  const saved = useObservable(adjustments$, adjustments.value);
+  const actions = useObservable(appliedActions$, appliedActions.value);
   const found = useObservable(people$, peopleState.value);
   const [copied, setCopied] = useState(false);
   // The notice is for the last tap, so it is gone when the dialog is opened again.
@@ -72,7 +76,8 @@ export function ImageInfoDialog({ photo, visible, onClose }: ImageInfoDialogProp
     if (!visible) return [];
     // A photo that was let go of by the session ending throws when asked its size, so each size is read with that in mind.
     const size = sizeOfImage(original) ?? sizeOfImage(editBase);
-    const current = sizeOfImage(editBase);
+    const baseSize = sizeOfImage(editBase);
+    const current = baseSize ? editedImageSize(baseSize, saved, actions) : null;
     const name = photo.fileName ?? photo.uri.split('/').pop()?.split('?')[0] ?? null;
     const extension = name?.includes('.') ? name.split('.').pop()!.toUpperCase() : null;
     const list: [string, string][] = [];
@@ -103,7 +108,7 @@ export function ImageInfoDialog({ photo, visible, onClose }: ImageInfoDialogProp
       ]);
     }
     return list;
-  }, [visible, photo, original, editBase, drawn, edits, found]);
+  }, [visible, photo, original, editBase, drawn, edits, saved, actions, found]);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>

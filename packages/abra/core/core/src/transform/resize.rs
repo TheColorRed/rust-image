@@ -4,7 +4,7 @@ use crate::transform::interpolation;
 use crate::{Channels, Image, Size};
 
 /// The shader that resizes on the GPU, with the samplers it shares with rotating in front. See the comments in the files.
-const RESIZE_SHADER: &str = concat!(include_str!("./sampling.wgsl"), include_str!("./resize.wgsl"));
+const RESIZE_SHADER: &str = concat!(include_str!("./sampling_input.wgsl"), include_str!("./sampling.wgsl"), include_str!("./resize.wgsl"));
 
 /// Describes how an image should be resized.
 #[derive(Clone, Copy, Debug, PartialEq)]

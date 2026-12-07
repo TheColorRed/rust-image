@@ -98,3 +98,94 @@ fn a_canvas_both_rotated_and_scaled_keeps_its_middle_where_it_was() {
   }
 }
 
+
+#[test]
+fn many_canvases_inside_one_are_each_composed_where_they_were_put() {
+  let root = Canvas::new_blank("root", 40, 40);
+  for index in 0..16u32 {
+    let child = root.add_canvas(
+      Canvas::new_blank("child", 10, 10),
+      AddCanvasOptions::new().with_position(((index % 4) * 10) as i32, ((index / 4) * 10) as i32),
+    );
+    child.add_layer_from_image("inner", Arc::new(Image::new_from_color(10, 10, Color::from_rgba(10 + index as u8, 0, 0, 255))), None);
+  }
+  let composed = root.as_image();
+  for index in 0..16u32 {
+    let (x, y) = ((index % 4) * 10 + 5, (index / 4) * 10 + 5);
+    assert_eq!(composed.get_pixel(x, y), Some((10 + index as u8, 0, 0, 255)));
+  }
+}
+
+/// Two canvases, one of them scaled and turned, the second moved after the first composition.
+fn scaled_and_turned(p_moved_first: bool) -> Vec<u8> {
+  let root = Canvas::new_blank("root", 60, 60);
+  let turned = root.add_canvas(Canvas::new_blank("turned", 20, 20), AddCanvasOptions::new().with_position(5, 5));
+  turned.add_layer_from_image("inner", Arc::new(Image::new_from_color(20, 20, Color::from_rgba(200, 40, 40, 255))), None);
+  turned.set_rotation(Some(25.0));
+  turned.set_scale(1.5);
+  let other = root.add_canvas(Canvas::new_blank("other", 20, 20), AddCanvasOptions::new().with_position(30, 30));
+  other.add_layer_from_image("inner", Arc::new(Image::new_from_color(20, 20, Color::from_rgba(40, 40, 200, 255))), None);
+  if !p_moved_first {
+    root.as_image();
+  }
+  other.set_position(28, 12);
+  root.as_image().rgba().to_vec()
+}
+
+#[test]
+fn a_scaled_and_turned_canvas_is_not_stale_after_another_canvas_changes() {
+  // The first one composes the turned canvas, keeps its picture, and composes again after the other canvas moved; the second only once.
+  assert_eq!(scaled_and_turned(false), scaled_and_turned(true));
+}
+
+#[test]
+fn a_scaled_and_turned_canvas_follows_a_new_turn_and_is_the_same_with_nothing_kept() {
+  canvas::set_placed_pictures_limit(0);
+  let nothing_kept = scaled_and_turned(false);
+  canvas::set_placed_pictures_limit(768 * 1024 * 1024);
+  assert_eq!(nothing_kept, scaled_and_turned(false));
+
+  let root = Canvas::new_blank("root", 60, 60);
+  let child = root.add_canvas(Canvas::new_blank("child", 20, 20), AddCanvasOptions::new().with_position(20, 20));
+  child.add_layer_from_image("inner", Arc::new(Image::new_from_color(20, 20, Color::from_rgba(200, 40, 40, 255))), None);
+  child.set_rotation(Some(30.0));
+  let first = root.as_image().rgba().to_vec();
+  child.set_rotation(Some(60.0));
+  let second = root.as_image().rgba().to_vec();
+  assert_ne!(first, second, "a new turn is drawn, not the picture kept for the old one");
+  child.set_rotation(Some(30.0));
+  assert_eq!(root.as_image().rgba().to_vec(), first);
+}
+
+#[test]
+fn a_canvas_that_is_one_plain_layer_shows_that_layer_and_follows_changes_to_it() {
+  let canvas = Canvas::new_blank("one", 4, 4);
+  let layer = canvas.add_layer_from_image("only", gray(77), None);
+  assert_eq!(canvas.as_image().get_pixel(1, 1), Some((77, 77, 77, 255)));
+  layer.set_opacity(0.0);
+  assert_eq!(canvas.as_image().get_pixel(1, 1), Some((0, 0, 0, 0)));
+  layer.set_opacity(1.0);
+  canvas.add_layer_from_image("on top", gray(150), None);
+  assert_eq!(canvas.as_image().get_pixel(1, 1), Some((150, 150, 150, 255)));
+}
+
+#[test]
+fn composing_one_canvas_from_many_rayon_tasks_does_not_wait_forever() {
+  use rayon::prelude::*;
+  let (done, finished) = std::sync::mpsc::channel();
+  std::thread::spawn(move || {
+    for _ in 0..80 {
+      let root = Canvas::new_blank("root", 400, 400);
+      for index in 0..32 {
+        let cell = root.add_canvas(Canvas::new_blank("cell", 200, 200), AddCanvasOptions::new().with_position(index * 5, index * 5));
+        cell.add_layer_from_image("under", Arc::new(Image::new_from_color(200, 200, Color::white())), None);
+        cell.add_layer_from_image("over", Arc::new(Image::new_from_color(100, 100, Color::white())), None);
+      }
+      (0..64).into_par_iter().for_each(|_| {
+        root.as_image();
+      });
+    }
+    let _ = done.send(());
+  });
+  assert!(finished.recv_timeout(std::time::Duration::from_secs(90)).is_ok(), "a worker composing the canvas waits for a lock it holds itself");
+}

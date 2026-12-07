@@ -93,6 +93,17 @@ impl TransformImage {
   pub fn apply(&self, image: Arc<Image>) {
     image.edit(|image| self.0.apply(image));
   }
+
+  /// Runs the transform on a worker, leaving the JavaScript thread free while a large image is resized.
+  pub async fn apply_async(&self, image: Arc<Image>) {
+    let transform = self.0.clone();
+    let (sender, receiver) = futures::channel::oneshot::channel();
+    rayon::spawn(move || {
+      image.edit(|image| transform.apply(image));
+      let _ = sender.send(());
+    });
+    receiver.await.unwrap_or_else(|_| panic!("transform worker stopped before completing"));
+  }
 }
 
 #[cfg(test)]

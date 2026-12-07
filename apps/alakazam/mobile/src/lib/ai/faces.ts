@@ -2,7 +2,7 @@ import { devDebug } from '@/src/lib/log';
 import { rectIntersect, rectNew, rectRoundedOut, rectScaled, rectSquared, rectTranslated, type Rect } from '@abra/core/geometry';
 import { type ImageLike } from '@abra/core/image';
 import { loadAiModelAsync, runAiModelAsync, unloadAiModels } from '@alakazam/mobile';
-import { debounceTime, filter } from 'rxjs/operators';
+import { debounceTime } from 'rxjs/operators';
 import { personIn } from '@/src/lib/ai/analysis';
 import { missingModels } from '@/src/lib/ai/ai-model-availability';
 
@@ -87,13 +87,9 @@ export const unloadModelsWhenIdle = (): void => {
 };
 // A model is loaded when an analysis needs it and let go of when the AI work is done, so the large models do not stay in memory. The
 // wait lets a task that follows straight on start before they are freed and loaded again; work that runs steps one after another
-// frees its models between the steps itself (see `buildMasks`).
-aiProgress$
-  .pipe(
-    debounceTime(300),
-    filter(tasks => Object.keys(tasks).length > 0),
-  )
-  .subscribe(unloadModelsWhenIdle);
+// frees its models between the steps itself (see `buildMasks`). An empty list counts as done too: a task that was cancelled or failed
+// is dropped from the list, not finished, and its models must not stay loaded until some later task finishes.
+aiProgress$.pipe(debounceTime(300)).subscribe(unloadModelsWhenIdle);
 
 /** The part of `box` that is on whole pixels inside `frame`, or nothing when it is smaller than `side` across. */
 export const inside = (box: Rect, frame: Rect, side = MIN_CROP_SIDE): Rect | undefined => {

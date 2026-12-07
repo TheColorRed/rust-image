@@ -5,6 +5,7 @@ use abra_core::{
 };
 use std::borrow::Cow;
 
+use abra_core::image::gpu::{GpuEffect, GpuOp, Hardware, ready_gpu_provider};
 use drawing::fill;
 use rayon::prelude::*;
 
@@ -48,6 +49,15 @@ impl IntoOptionalPointF for (f64, f64) {
   fn into_optional_point_f(self) -> Option<PointF> {
     Some(PointF::from(self))
   }
+}
+
+/// Which side of the covered pixels of a column to take. See [`Mask::beyond_covered`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColumnSide {
+  /// The rows above the highest covered pixel of the column.
+  Above,
+  /// The rows from the lowest covered pixel of the column down.
+  Below,
 }
 
 /// A mask says how much of an operation reaches each pixel of an image.
@@ -156,7 +166,8 @@ impl Mask {
   /// `0`. Use it to pick out a color anywhere in a picture, then limit an effect to it, or combine it with other masks
   /// (such as an eye mask) to pick out that color in only one place.
   ///
-  /// Gray pixels have no hue, so give `p_min_saturation` more than `0` to leave them out.
+  /// Gray pixels have no hue, so give `p_min_saturation` more than `0` to leave them out. It runs on the GPU when one is
+  /// ready and `gpu.enabled` allows it, and on the CPU otherwise, with the same result to within one level.
   /// - `p_image`: The image to look at.
   /// - `p_color`: The color whose hue is looked for. Only its hue is used.
   /// - `p_hue_range`: How far a pixel's hue may be from the color's, in degrees either way, and still count fully.
@@ -170,6 +181,17 @@ impl Mask {
     let (width, height) = p_image.dimensions::<u32>();
     let target_hue = p_color.hsv().0;
     let feather = p_feather.clamp(0.0, 1.0);
+    if let Some(provider) = ready_gpu_provider(Hardware::Auto) {
+      let uniforms: Vec<u8> = [target_hue, p_hue_range, p_min_saturation, p_min_value, feather, 0.0, 0.0, 0.0]
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect();
+      let passes = GpuOp::new(include_str!("./color_range.wgsl"), uniforms).passes(width, height);
+      // The shader writes the weight to every channel. A GPU that fails (a photo past its texture limit) leaves the CPU.
+      if let Ok(pixels) = (provider.process)(&[passes], width, height, &p_image.rgba()) {
+        return Mask::from_values(width, height, pixels.chunks_exact(4).map(|pixel| pixel[0]).collect());
+      }
+    }
     // 1 inside the limit, easing to 0 over `feather` of the limit past it, and 0 beyond that. Each limit is held to 0..=1 on its
     // own: two limits that are both far out would otherwise multiply two negative numbers into a positive one.
     let at_most = |value: f32, limit: f32| {
@@ -399,6 +421,50 @@ impl Mask {
     values.iter().filter(|value| **value > p_threshold).count() as f32 / values.len() as f32
   }
 
+  /// The part of the mask's frame that lies on one side of the covered pixels, found in each column on its own: from the lowest
+  /// covered pixel of the column down ([`ColumnSide::Below`]) or from the highest one up ([`ColumnSide::Above`]). The result is `255`
+  /// there and `0` elsewhere. A column with nothing covered takes the edge of the column to its left, and the leading columns that
+  /// have no column to the left take the first one that has one, so the edge runs on past the ends of the shape. A mask that covers
+  /// nothing gives an empty mask. Use it to keep an effect off one side of a shape that is not a straight line, such as below an
+  /// eyebrow or above an eye.
+  /// - `p_side`: Which side of the covered pixels to return.
+  /// - `p_threshold`: Pixels above this value are covered.
+  /// - `p_offset`: Moves the edge down by this many pixels (up when negative): the edge is the row of the covered pixel plus this.
+  ///   With `Below` the row of the edge is included, and with `Above` it is not.
+  pub fn beyond_covered(&self, p_side: ColumnSide, p_threshold: u8, p_offset: i32) -> Mask {
+    let (width, height) = (self.width() as usize, self.height() as usize);
+    let values = self.values();
+    let mut edges: Vec<Option<i64>> = (0..width)
+      .map(|x| {
+        let mut rows = (0..height).filter(|y| values[y * width + x] > p_threshold);
+        match p_side {
+          ColumnSide::Below => rows.next_back(),
+          ColumnSide::Above => rows.next(),
+        }
+        .map(|y| y as i64)
+      })
+      .collect();
+    for x in 1..width {
+      edges[x] = edges[x].or(edges[x - 1]);
+    }
+    for x in (0..width.saturating_sub(1)).rev() {
+      edges[x] = edges[x].or(edges[x + 1]);
+    }
+    let mut result = vec![0u8; width * height];
+    for (x, edge) in edges.iter().enumerate() {
+      let Some(edge) = edge else { continue };
+      let at = (edge + p_offset as i64).clamp(0, height as i64) as usize;
+      let rows = match p_side {
+        ColumnSide::Below => at..height,
+        ColumnSide::Above => 0..at,
+      };
+      for y in rows {
+        result[y * width + x] = 255;
+      }
+    }
+    Mask::from_values(self.width(), self.height(), result)
+  }
+
   /// A copy of the part of the mask inside a rectangle. The rectangle is clipped to the mask; when none of it is on the
   /// mask the result has no pixels.
   /// - `p_rect`: The part to keep.
@@ -464,6 +530,14 @@ impl Mask {
   /// - `p_other`: The mask to multiply by.
   pub fn multiplied(&self, p_other: &Mask) -> Mask {
     self.combined(p_other, |a, b| ((a as u16 * b as u16 + 127) / 255) as u8)
+  }
+
+  /// This mask with every value multiplied by a number: `0.5` makes it half as strong everywhere, `2` twice as strong. Use it to
+  /// let a region have only part of an edit, such as the lips getting half of a tan. Values are held to `0` to `255`.
+  /// - `p_factor`: What each value is multiplied by.
+  pub fn multiplied_by(&self, p_factor: f32) -> Mask {
+    let values = self.values().par_iter().map(|&value| (value as f32 * p_factor).round().clamp(0.0, 255.0) as u8).collect();
+    Mask::from_values(self.width(), self.height(), values)
   }
 
   /// The strongest of the two masks at each pixel: everything either one reaches.
@@ -810,6 +884,40 @@ fn transposed(p_values: &[u8], p_width: usize, p_height: usize) -> Vec<u8> {
 mod tests {
   use super::*;
   use abra_core::{Area, Color, Image};
+
+  #[test]
+  fn the_part_beyond_the_covered_pixels_follows_each_column_and_runs_on_past_the_ends() {
+    // 4 wide, 5 tall: column 1 is covered at rows 1 and 2, column 2 at row 3, and the outer columns are empty.
+    let mut values = vec![0u8; 20];
+    values[1 * 4 + 1] = 255;
+    values[2 * 4 + 1] = 255;
+    values[3 * 4 + 2] = 255;
+    let mask = Mask::from_values(4, 5, values);
+    let below = mask.beyond_covered(ColumnSide::Below, 127, 0);
+    let column = |m: &Mask, x: usize| (0..5).map(|y| m.values()[y * 4 + x]).collect::<Vec<_>>();
+    // Column 0 has no column to its left, so it takes column 1's edge; column 3 takes column 2's.
+    assert_eq!(column(&below, 0), [0, 0, 255, 255, 255]);
+    assert_eq!(column(&below, 1), [0, 0, 255, 255, 255]);
+    assert_eq!(column(&below, 2), [0, 0, 0, 255, 255]);
+    assert_eq!(column(&below, 3), [0, 0, 0, 255, 255]);
+    let above = mask.beyond_covered(ColumnSide::Above, 127, 0);
+    assert_eq!(column(&above, 1), [255, 0, 0, 0, 0]);
+    assert_eq!(column(&above, 2), [255, 255, 255, 0, 0]);
+    // The offset moves the edge, and is held to the frame.
+    assert_eq!(column(&mask.beyond_covered(ColumnSide::Below, 127, 2), 1), [0, 0, 0, 0, 255]);
+    assert_eq!(column(&mask.beyond_covered(ColumnSide::Above, 127, 1), 1), [255, 255, 0, 0, 0]);
+    assert_eq!(column(&mask.beyond_covered(ColumnSide::Below, 127, -9), 1), [255; 5]);
+    // A mask that covers nothing gives nothing.
+    assert!(Mask::from_values(2, 2, vec![0; 4]).beyond_covered(ColumnSide::Below, 127, 0).values().iter().all(|v| *v == 0));
+  }
+
+  #[test]
+  fn a_mask_multiplied_by_a_number_is_that_much_stronger_and_held_to_full() {
+    let mask = Mask::from_values(3, 1, vec![0, 100, 200]);
+    assert_eq!(mask.multiplied_by(0.5).values(), &[0, 50, 100]);
+    assert_eq!(mask.multiplied_by(2.0).values(), &[0, 200, 255]);
+    assert_eq!(mask.multiplied_by(-1.0).values(), &[0, 0, 0]);
+  }
 
   /// A row of `p_colors` as an image.
   fn row_of(p_colors: &[(u8, u8, u8)]) -> Image {
@@ -1432,5 +1540,24 @@ mod tests {
     assert!(topmost.is_some());
     // Expect topmost to be 20 due to the offset provided earlier
     assert_eq!(topmost.unwrap(), 20);
+  }
+
+  #[test]
+  fn a_color_range_on_the_gpu_matches_the_cpu() {
+    gpu::register();
+    let (width, height) = (64, 64);
+    let pixels: Vec<u8> = (0..width * height)
+      .flat_map(|pixel: u32| [(pixel * 31) as u8, (pixel * 17 / 3) as u8, (pixel / 7) as u8, 255])
+      .collect();
+    let image = Image::new_from_pixels(width, height, pixels, Channels::RGBA);
+    for (range, feather) in [(0.0, 0.0), (20.0, 0.0), (40.0, 0.3), (90.0, 1.0)] {
+      abra_core::Settings::set_gpu_enabled(false);
+      let cpu = Mask::from_color_range(&image, Color::red(), range, 0.25, 0.1, feather);
+      abra_core::Settings::set_gpu_enabled(true);
+      let on_gpu = Mask::from_color_range(&image, Color::red(), range, 0.25, 0.1, feather);
+      for (index, (&a, &c)) in on_gpu.values().iter().zip(cpu.values()).enumerate() {
+        assert!(a.abs_diff(c) <= 1, "pixel {index}, range {range}, feather {feather}: {a} != {c}");
+      }
+    }
   }
 }

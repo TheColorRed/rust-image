@@ -89,7 +89,7 @@ impl PipelineKey {
     PipelineKey {
       shader: p_pass.shader,
       uniforms: !p_pass.uniforms.is_empty(),
-      aux: p_pass.aux.is_some(),
+      aux: p_pass.aux.is_some() || p_pass.aux_texture.is_some(),
       base: p_pass.base,
       window: p_pass.window,
       float_out: writes_float(p_pass),
@@ -119,6 +119,17 @@ struct AuxSlot {
 /// frame can be requested while earlier ones are still
 /// being copied back.
 const READBACK_SLOTS: usize = 3;
+
+/// Puts `p_width` x `p_height` RGBA pixels on the GPU as a picture of their own (see [`GpuTexture`](crate::GpuTexture)), for passes of any run to read
+/// with [`GpuPass::with_aux_texture`], so a picture many chains blend in is uploaded once and not once for each.
+pub fn upload_picture(p_ctx: &GpuContext, p_width: u32, p_height: u32, p_rgba: &[u8]) -> Result<crate::GpuTexture> {
+  if p_width == 0 || p_height == 0 || p_rgba.len() != (p_width as usize) * (p_height as usize) * 4 {
+    return Err(anyhow!("expected {} bytes of RGBA for a {p_width}x{p_height} picture, got {}", (p_width as usize) * (p_height as usize) * 4, p_rgba.len()));
+  }
+  let target = Target::new(p_ctx, "live::picture", p_width, p_height, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
+  target.write(p_ctx, p_width, p_height, p_rgba);
+  Ok(crate::GpuTexture::new(p_width, p_height, target.texture))
+}
 
 /// A finished frame from [`LiveRenderer::poll_frame`].
 #[derive(Clone, Debug)]
@@ -173,7 +184,8 @@ enum Output {
 pub struct LiveRenderer {
   ctx: GpuContext,
   source: Option<(Target, u32, u32)>,
-  work: Option<[Target; 2]>,
+  /// The two textures passes take turns writing: the second is only made for a chain of two passes or more, since a chain of one never writes it.
+  work: [Option<Target>; 2],
   /// The working textures of the passes that write `rgba32float` (see `writes_float`), made when a chain has one.
   float_work: Option<[Target; 2]>,
   /// A copy of the image an effect started from, for passes that combine the effect's result with its input.
@@ -182,6 +194,8 @@ pub struct LiveRenderer {
   resized: Option<(Target, u32, u32)>,
   uniforms: Vec<Option<UniformSlot>>,
   aux: Vec<Option<AuxSlot>>,
+  /// The views of the pictures that are already on the GPU, for the passes that read one, by their place in the frame.
+  aux_views: Vec<Option<wgpu::TextureView>>,
   readback: Option<Readback>,
   next_frame: u64,
   output: Output,
@@ -198,12 +212,13 @@ impl LiveRenderer {
     LiveRenderer {
       ctx: p_ctx,
       source: None,
-      work: None,
+      work: [None, None],
       float_work: None,
       base: None,
       resized: None,
       uniforms: Vec::new(),
       aux: Vec::new(),
+      aux_views: Vec::new(),
       readback: None,
       next_frame: 0,
       output: Output::Source,
@@ -266,6 +281,34 @@ impl LiveRenderer {
     Ok(())
   }
 
+  /// Lets go of every texture this renderer holds, so an idle one holds no GPU memory. The next picture makes what it needs again.
+  pub fn release_textures(&mut self) {
+    self.source = None;
+    self.work = [None, None];
+    self.base = None;
+    self.float_work = None;
+    self.resized = None;
+    self.aux_views.clear();
+    self.aux.clear();
+    self.output = Output::Source;
+  }
+
+  /// Makes the image that effects are applied to a blank one (every pixel transparent black) of `p_width` x `p_height`, so nothing is uploaded:
+  /// for a chain that starts from nothing and draws into it. The source is a new texture, which the GPU hands over zeroed.
+  pub fn set_blank_source(&mut self, p_width: u32, p_height: u32) -> Result<()> {
+    if p_width == 0 || p_height == 0 {
+      return Err(anyhow!("image must not be empty"));
+    }
+    self.ensure_size(p_width, p_height);
+    let usage = wgpu::TextureUsages::TEXTURE_BINDING
+      | wgpu::TextureUsages::COPY_DST
+      | wgpu::TextureUsages::COPY_SRC
+      | wgpu::TextureUsages::RENDER_ATTACHMENT;
+    self.source = Some((Target::new(&self.ctx, "live::source", p_width, p_height, usage), p_width, p_height));
+    self.output = Output::Source;
+    Ok(())
+  }
+
   /// Makes the source and working textures `p_width` x `p_height`, keeping them when they already are.
   fn ensure_size(&mut self, p_width: u32, p_height: u32) {
     if self.size() == Some((p_width, p_height)) {
@@ -276,14 +319,12 @@ impl LiveRenderer {
       | wgpu::TextureUsages::COPY_SRC
       | wgpu::TextureUsages::RENDER_ATTACHMENT;
     self.source = Some((Target::new(&self.ctx, "live::source", p_width, p_height, usage), p_width, p_height));
+    // Only the first working texture is made now: the second and the copy of the effect's input are made by the render that needs them, and a
+    // renderer that runs many pictures of different sizes does not make (and have the GPU clear) textures it never uses.
     let work_usage =
       wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC;
-    self.work = Some([
-      Target::new(&self.ctx, "live::work_a", p_width, p_height, work_usage),
-      Target::new(&self.ctx, "live::work_b", p_width, p_height, work_usage),
-    ]);
-    let base_usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
-    self.base = Some(Target::new(&self.ctx, "live::base", p_width, p_height, base_usage));
+    self.work = [Some(Target::new(&self.ctx, "live::work_a", p_width, p_height, work_usage)), None];
+    self.base = None;
     self.float_work = None;
   }
 
@@ -360,6 +401,21 @@ impl LiveRenderer {
       self.float_work = Some([make("live::float_a"), make("live::float_b")]);
     }
 
+    // The textures this chain needs that were not made with the size: the second working texture for a chain of two passes or more, and the copy
+    // of the effect's input for a pass that combines the result with it.
+    if self.work[0].is_none() {
+      let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC;
+      self.work[0] = Some(Target::new(&self.ctx, "live::work_a", width, height, usage));
+    }
+    if passes.len() >= 2 && self.work[1].is_none() {
+      let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC;
+      self.work[1] = Some(Target::new(&self.ctx, "live::work_b", width, height, usage));
+    }
+    if passes.iter().any(|(pass, snapshot)| pass.base || *snapshot) && self.base.is_none() {
+      let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+      self.base = Some(Target::new(&self.ctx, "live::base", width, height, usage));
+    }
+
     for (ordinal, (pass, _)) in passes.iter().enumerate() {
       self.ensure_pipeline(pass);
       self.write_uniforms(ordinal, pass);
@@ -368,9 +424,13 @@ impl LiveRenderer {
 
     let float_work = &self.float_work;
     let resized = &self.resized;
-    let (Some((source, _, _)), Some(work), Some(base)) = (&self.source, &self.work, &self.base) else {
+    let (Some((source, _, _)), Some(work_first)) = (&self.source, &self.work[0]) else {
       return Err(anyhow!("set_source must be called before render"));
     };
+    let work = |index: usize| -> &Target {
+      if index == 0 { work_first } else { self.work[1].as_ref().expect("made for the chain") }
+    };
+    let base = self.base.as_ref();
     let mut encoder = self.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
       label: Some("live::enc"),
     });
@@ -383,7 +443,7 @@ impl LiveRenderer {
         let held = &float_work.as_ref().expect("made for the chain")[previous];
         (&held.texture, &held.view)
       } else {
-        (&work[previous].texture, &work[previous].view)
+        (&work(previous).texture, &work(previous).view)
       };
       let last_resizes = resized_to.is_some() && ordinal + 1 == passes.len();
       let output = if last_resizes {
@@ -391,7 +451,7 @@ impl LiveRenderer {
       } else if floats[ordinal] {
         &float_work.as_ref().expect("made for the chain")[ordinal % 2].view
       } else {
-        &work[ordinal % 2].view
+        &work(ordinal % 2).view
       };
 
       if *snapshot {
@@ -403,7 +463,7 @@ impl LiveRenderer {
             aspect: wgpu::TextureAspect::All,
           },
           wgpu::TexelCopyTextureInfo {
-            texture: &base.texture,
+            texture: &base.expect("made for the chain").texture,
             mip_level: 0,
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
@@ -441,11 +501,18 @@ impl LiveRenderer {
           binding: 3,
           resource: wgpu::BindingResource::TextureView(&slot.target.view),
         });
+      } else if pass.aux_texture.is_some()
+        && let Some(Some(view)) = self.aux_views.get(ordinal)
+      {
+        entries.push(wgpu::BindGroupEntry {
+          binding: 3,
+          resource: wgpu::BindingResource::TextureView(view),
+        });
       }
       if pass.base {
         entries.push(wgpu::BindGroupEntry {
           binding: 4,
-          resource: wgpu::BindingResource::TextureView(&base.view),
+          resource: wgpu::BindingResource::TextureView(&base.expect("made for the chain").view),
         });
       }
       if pass.window {
@@ -470,6 +537,8 @@ impl LiveRenderer {
       compute.dispatch_workgroups(dispatch_width.div_ceil(WORKGROUP_SIZE), dispatch_height.div_ceil(WORKGROUP_SIZE), 1);
     }
     self.ctx.submit(encoder.finish());
+    // The views were for this frame: kept, an idle renderer would hold on to every picture of the last chain it ran.
+    self.aux_views.clear();
 
     self.output = if resized_to.is_some() {
       Output::Resized
@@ -483,12 +552,24 @@ impl LiveRenderer {
 
   /// The texture holding the last rendered frame, for presenting or copying on the GPU.
   pub fn output_texture(&self) -> Option<&wgpu::Texture> {
-    match (self.output, &self.source, &self.work) {
-      (Output::Resized, _, _) => self.resized.as_ref().map(|(target, _, _)| &target.texture),
-      (Output::Source, Some((source, _, _)), _) => Some(&source.texture),
-      (Output::Work(index), _, Some(work)) => Some(&work[index].texture),
+    match (self.output, &self.source) {
+      (Output::Resized, _) => self.resized.as_ref().map(|(target, _, _)| &target.texture),
+      (Output::Source, Some((source, _, _))) => Some(&source.texture),
+      (Output::Work(index), _) => self.work[index].as_ref().map(|target| &target.texture),
       _ => None,
     }
+  }
+
+  /// Hands over the texture that holds the last rendered frame, to keep: it is no longer this renderer's, which makes a texture of its own again for
+  /// the next picture. Unlike [`snapshot_texture`](Self::snapshot_texture) nothing is copied.
+  fn take_output_texture(&mut self) -> Result<wgpu::Texture> {
+    let taken = match self.output {
+      Output::Resized => self.resized.take().map(|(target, _, _)| target.texture),
+      // Without a source nothing is sized, so the next picture makes all of the textures again.
+      Output::Source => self.source.take().map(|(target, _, _)| target.texture),
+      Output::Work(index) => self.work[index].take().map(|target| target.texture),
+    };
+    taken.ok_or_else(|| anyhow!("nothing has been rendered"))
   }
 
   /// Copies the completed output into its own texture, without reading it back to the CPU.
@@ -704,6 +785,22 @@ impl LiveRenderer {
     }))
   }
 
+  /// Uploads `p_rgba`, runs the effects, and keeps the result on the GPU as a picture of its own (see [`GpuTexture`]), which a pass of
+  /// another run can read, with nothing copied back to the CPU. The picture is handed over, so this renderer can be used again at once.
+  pub fn process_resident(
+    &mut self, p_effects: &[Vec<GpuPass>], p_width: u32, p_height: u32, p_rgba: Option<&[u8]>,
+  ) -> Result<crate::GpuTexture> {
+    // `None` starts from a blank image, which is cleared on the GPU instead of being uploaded.
+    match p_rgba {
+      Some(rgba) => self.set_source(p_width, p_height, rgba)?,
+      None => self.set_blank_source(p_width, p_height)?,
+    }
+    self.render(p_effects)?;
+    // The result is handed over as it is, not copied: this renderer makes the texture again if it is used for another picture.
+    let texture = self.take_output_texture()?;
+    Ok(crate::GpuTexture::new(texture.width(), texture.height(), texture))
+  }
+
   /// Uploads `p_rgba`, runs the effects and reads the result back. This is the one-shot equivalent of
   /// [`set_source`](Self::set_source), [`render`](Self::render) and [`read_pixels`](Self::read_pixels), and still
   /// benefits from cached pipelines.
@@ -801,6 +898,7 @@ impl LiveRenderer {
       bind_group_layouts: &[Some(&layout)],
       immediate_size: 0,
     });
+    let compile_started = std::time::Instant::now();
     let module = self.ctx.compile_wgsl(p_pass.shader, Some("live::shader"));
     let pipeline = self.ctx.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
       label: Some("live::pipeline"),
@@ -810,6 +908,7 @@ impl LiveRenderer {
       cache: self.ctx.driver_cache(),
       compilation_options: wgpu::PipelineCompilationOptions::default(),
     });
+    crate::trace(|| format!("[gpu] compiled a shader ({} bytes of source) for the first time in {:.1} ms", p_pass.shader.len(), compile_started.elapsed().as_secs_f64() * 1000.0));
     // The guard is dropped before the file is written.
     if let Ok(mut pipelines) = self.ctx.pipelines.lock() {
       pipelines.insert(key, Pipeline { pipeline, layout });
@@ -855,6 +954,15 @@ impl LiveRenderer {
     if self.aux.len() <= p_ordinal {
       self.aux.resize_with(p_ordinal + 1, || None);
     }
+    if self.aux_views.len() <= p_ordinal {
+      self.aux_views.resize_with(p_ordinal + 1, || None);
+    }
+    // A picture that is already on the GPU is read where it is: all this keeps is a view of it for this frame.
+    self.aux_views[p_ordinal] = p_pass
+      .aux_texture
+      .as_ref()
+      .and_then(|picture| picture.handle::<wgpu::Texture>())
+      .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()));
     let Some(aux) = &p_pass.aux else {
       return;
     };

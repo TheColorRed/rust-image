@@ -1,8 +1,11 @@
-import type { Handles, ImagePreview } from '@alakazam/mobile';
+import type { EllipseHandles, Handles, ImagePreview } from '@alakazam/mobile';
 import { VesselView } from '@vessel/react-native';
 import { useEffect, useMemo, useRef } from 'react';
 import { PanResponder, PixelRatio, StyleSheet, View } from 'react-native';
 import type { PreviewBox } from '@/src/state/gestures';
+
+/** How far (dp) a finger may drift on a handle before it is a drag, so a tap changes nothing. */
+const TAP_SLOP = 6;
 
 /**
  * Handles laid over the photo: the points of a tool (a gradient's two ends, a perspective correction's four corners, a straightening line's two points)
@@ -22,7 +25,7 @@ export function HandlesOverlay({
   onMove,
   onEnd,
 }: {
-  handles: Handles;
+  handles: Handles | EllipseHandles;
   /** The preview the handles follow: the one that shows the photo as the tool sees it. */
   view: ImagePreview | null;
   /** The preview's size in dp. */
@@ -62,7 +65,8 @@ export function HandlesOverlay({
         handles.grab(from.x, from.y);
       },
       onPanResponderMove: (_event, gesture) => {
-        if (handles.held() < 0) return;
+        // A finger tapping wobbles a little, which is not a drag.
+        if (handles.held() < 0 || (!moved && Math.hypot(gesture.dx, gesture.dy) < TAP_SLOP)) return;
         moved = true;
         handles.dragTo(from.x + gesture.dx * density, from.y + gesture.dy * density);
         latest.current.onMove(handles.points());

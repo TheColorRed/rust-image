@@ -1,11 +1,13 @@
-import { TransformAlgorithm, type MaskLike } from '@abra/core/mask';
+import { Color } from '@abra/core/color';
+import { Area } from '@abra/core/geometry';
+import { Mask, TransformAlgorithm, type MaskLike } from '@abra/core/mask';
 import { type PersonDetection } from '@alakazam/mobile';
 import { detectSkinAsync, findPeopleAsync } from '@alakazam/mobile';
 import { dropAiTask, finishAiTask, startAiTask } from '@/src/state/ai-progress';
 import { analysisVersion, faceBoxes, people, skinMask } from '@/src/state/analysis';
 import type { Spot } from '@/src/lib/project/timeline';
 import { cropKey, maskInEditFrame } from '@/src/lib/editor/editor-pictures';
-import { release, replaceHandle } from '@/src/lib/native/native-handles';
+import { owning, release, replaceHandle } from '@/src/lib/native/native-handles';
 
 // The masks made from the skin and the people, kept until either changes: making one takes as long as a pass over the photo.
 // The skin and the people are found in the uncropped original, so what the edits use is those cut by the crops that are applied.
@@ -168,19 +170,17 @@ export const peopleNotHealed = (
 ): PersonDetection[] => {
   if (spots.length === 0) return list;
   return list.filter(person => {
-    const width = person.mask.width();
-    const values = new Uint8Array(person.mask.values());
-    const scale = width / photoWidth;
-    let total = 0;
-    let left = 0;
-    for (let index = 0; index < values.length; index++) {
-      if (values[index] <= 127) continue;
-      total++;
-      const x = index % width;
-      const y = Math.floor(index / width);
-      if (!spots.some(spot => (x - spot.x * scale) ** 2 + (y - spot.y * scale) ** 2 <= (spot.radius * scale) ** 2)) left++;
-    }
-    return total === 0 || left >= total * 0.25;
+    const scale = person.mask.width() / photoWidth;
+    return owning(keep => {
+      // The replaced spots drawn on a mask the size of the person's, so what is left of the person is a subtraction and a count.
+      const healed = keep(Mask.empty(person.mask.width(), person.mask.height()));
+      const white = keep(Color.fromRgb(255, 255, 255));
+      for (const spot of spots) {
+        healed.drawArea(keep(Area.circle({ x: spot.x * scale, y: spot.y * scale }, spot.radius * scale)), white, undefined);
+      }
+      const total = person.mask.coverage(127);
+      return total === 0 || keep(person.mask.subtracted(healed)).coverage(127) >= total * 0.25;
+    });
   });
 };
 

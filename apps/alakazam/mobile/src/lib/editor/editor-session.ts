@@ -43,7 +43,7 @@ import {
 import { aiModelsVersion } from '@/src/state/ai-models';
 import { closeRequested } from '@/src/state/commands';
 import { activeSectionKey, adjustments, appliedActions, focusedControlKey, openGroupKey } from '@/src/state/edits';
-import { orderToolbarSections, toolbarUsage } from '@/src/state/toolbar-usage';
+import { orderToolbarSections, toolbarOrder } from '@/src/state/toolbar-usage';
 import { clearScrollOffsets } from '@/src/lib/editor/scroll-offsets';
 import { EDIT_SECTIONS } from '@/src/lib/project/edit-sections';
 import { timeline } from '@/src/state/history';
@@ -442,7 +442,7 @@ export function openEditorSession(photo: EditablePhoto): () => void {
       restoreProjectRenderCache(base, merged, savedLayerImages);
       markCurrentImageRecipe(merged);
 
-      const initialSection = orderToolbarSections(EDIT_SECTIONS, toolbarUsage.value)[0];
+      const initialSection = orderToolbarSections(EDIT_SECTIONS, toolbarOrder.value)[0];
 
       batch(() => {
         originalImage.next(original);
@@ -450,7 +450,7 @@ export function openEditorSession(photo: EditablePhoto): () => void {
         // Without a saved base the session starts from the original, so it keeps no copy of it (see `sessionBaseImage`).
         replaceHandle(sessionBaseImage, project?.baseFile ? (base.clone() as AbraImage) : null);
         lastSavedBase = base;
-        timeline.next(emptyTimeline);
+        timeline.next({ ...emptyTimeline, start: merged });
         adjustments.next(merged.adjustments);
         appliedActions.next(merged.appliedActions);
         if (initialSection) activeSectionKey.next(initialSection.key);

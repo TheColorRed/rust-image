@@ -16,6 +16,12 @@ Always look for and read one or more skills that are related to the task you are
 - Prefer approaches that give higher quality image results over legacy approaches.
 - Rewrite dependencies and code that rely on a legacy approach to use the new, preferred method, for example by changing the signature and updating every caller rather than leaving a shim for the old one.
 
+## GPU Always
+
+- All image and drawing work runs on the GPU. This is not only for effects: overlays, gizmos, handles, lines, dots and previews count too, however small they look.
+- Never add a CPU drawing or pixel path as the normal way something is done, including by copying code that does. The CPU is only the fallback for a device with no GPU (the library must still work there), and it gives the same result.
+- When code you touch does GPU-capable work on the CPU, move it to the GPU as part of the task, or tell the user where it is.
+
 ## Performance
 
 - Running on a reduced copy of an image (a proxy, a thumbnail, a pre-resized photo) to make something fast is a last resort. First make the work on the full-quality image cheaper: keep decoded images between rebuilds, cache results that did not change, run on the GPU, and skip work that is not needed. A reduced copy gives up quality, so use one only when none of those is enough, and say so when you do.

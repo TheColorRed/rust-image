@@ -9,6 +9,7 @@ pub mod noise;
 pub mod performance;
 pub mod random;
 pub mod settings;
+pub mod trace;
 pub mod transform;
 pub mod units;
 
@@ -21,6 +22,7 @@ pub use fs::{ImageFormat, encode_png, read_base64, read_base64_async, reader, wr
 pub use geometry::*;
 pub use image::image_ext::{ImageExt, ImageRef};
 pub use image::{GrayPlane, rgba_to_gray};
+pub use image::{StoredImage, TileStore, TileStoreOptions};
 pub use image_loader::*;
 pub use loader::*;
 pub use noise::value_noise;

@@ -99,7 +99,7 @@ function loadControls(plugin: PluginInfo): Loaded {
       const made = runPluginScript(readPluginScript(control.entryPath), pluginModules(plugin.id, events), what).default;
       if (typeof made !== 'function') throw new Error(`${what} has no default export that is a function.`);
       // The plugin's yml says what the control is called, so the label people see is the name there, and how people ask for it.
-      const placed = { ...(made as ControlScript)(), label: name, examples: control.examples } as EditControl;
+      const placed = { ...(made as ControlScript)(), label: name, assistantPhrases: control.assistantPhrases } as EditControl;
       markPluginOwner(placed, plugin.id);
       validateControlKeys(plugin, placed);
 

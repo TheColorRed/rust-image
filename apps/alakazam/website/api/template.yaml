@@ -33,6 +33,8 @@ Resources:
                 - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/google.gemma-3-4b-it
                 # The careful model, for picking the tool that does what was asked (`careful` requests).
                 - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/google.gemma-3-27b-it
+                # The vision model that locates objects in a picture (`/ai/find`).
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.nova-lite-v1:0
             # Stability's models are sold through AWS Marketplace: Bedrock checks the account's subscription when one is
             # called, and makes it on the first call, as the caller. Without these the call is refused (AccessDeniedException).
             - Effect: Allow

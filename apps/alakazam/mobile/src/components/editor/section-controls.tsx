@@ -1,5 +1,5 @@
 import { devDebug } from '@/src/lib/log';
-import { orderByToolbarUse, recordToolbarUse, toolbarUsage, toolbarUsage$, toolbarPath } from '@/src/state/toolbar-usage';
+import { orderByToolbarUse, recordToolbarUse, toolbarOrder, toolbarPath } from '@/src/state/toolbar-usage';
 import { groupPath, findSection, type EditControl, type GroupControl, type PickerControl, type MixedControl, type SliderControl, isSliderApplied, leafControls, sliderSpecs, sliderValues } from '@/src/lib/project/edit-sections';
 import { commitSlider } from '@/src/lib/editor/editor-history';
 import { editorPreview } from '@/src/lib/editor/editor-preview';
@@ -20,7 +20,7 @@ export function ThumbnailControls() {
   const sectionKey = useObservable(activeSectionKey$, 'section-colorization');
   const appliedActions = useObservable(appliedActions$, []);
   const controlThumbnails = useObservable(controlThumbnails$, {});
-  const recentToolbarUse = useObservable(toolbarUsage$, toolbarUsage.value);
+  const toolbarHistory = useObservable(toolbarOrder, toolbarOrder.value);
   const loggedCards = useRef(new Set<string>());
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -33,7 +33,7 @@ export function ThumbnailControls() {
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={styles.thumbnailRow}
     >
-      {orderByToolbarUse(activeSection.controls, recentToolbarUse, toolbarPath(activeSection.label)).map(control => {
+      {orderByToolbarUse(activeSection.controls, toolbarHistory, toolbarPath(activeSection.label)).map(control => {
         const adjusted = control.kind === 'action' && !control.repeatable && appliedActions.includes(control.key);
         const thumbnail = controlThumbnails[control.key];
         const logKey = `${sectionKey}:${control.key}`;
@@ -152,7 +152,7 @@ export function ChipControls() {
   const sectionKey = useObservable(activeSectionKey$, 'section-colorization');
   const appliedActions = useObservable(appliedActions$, []);
   const adjustments = useObservable(adjustments$, {});
-  const recentToolbarUse = useObservable(toolbarUsage$, toolbarUsage.value);
+  const toolbarHistory = useObservable(toolbarOrder, toolbarOrder.value);
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const groupKey = useObservable(openGroupKey$, openGroupKey.value);
@@ -181,7 +181,7 @@ export function ChipControls() {
   // A mixed control is one tool with intentionally ordered tabs (for example Bokeh's Orb 1 and Orb 2).
   const insideTool = path.some(parent => parent.kind === 'mixed');
   const parentPath = toolbarPath(activeSection.label, ...path.map(parent => parent.label));
-  const shownControls = insideTool ? rowControls : orderByToolbarUse(rowControls, recentToolbarUse, parentPath);
+  const shownControls = insideTool ? rowControls : orderByToolbarUse(rowControls, toolbarHistory, parentPath);
   return (
     <RememberingScrollView
       rowKey={`chips:${sectionKey}:${group?.key ?? 'root'}`}

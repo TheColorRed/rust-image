@@ -40,7 +40,7 @@ import {
 } from '@/src/lib/tools/crop';
 import { commitCrop } from '@/src/lib/editor/editor-history';
 import { flushFullReplay } from '@/src/lib/editor/editor-replay';
-import { cropApplyRequested$, cropShapeRequested$ } from '@/src/state/commands';
+import { cropApplyRequested$, cropShapeRequested$, cropTargetRequested$ } from '@/src/state/commands';
 import { cropAspect, cropAspect$, cropFrame, cropFrame$, cropHandleGrabbed } from '@/src/state/crop';
 import { focusedControlKey, isCropToolFocused$ } from '@/src/state/edits';
 import {
@@ -638,6 +638,20 @@ export function CropToolController() {
         if (!currentImage.value || !photo || sessionPhase.value.kind !== 'ready') return;
         const rect = fitCropToAspect(FULL_CROP, aspectRatio(aspect, photo), photo);
         if (!isFullCrop(rect)) commitCrop(rect);
+        focusedControlKey.next(null);
+      }),
+
+      cropTargetRequested$.subscribe(target => {
+        flushFullReplay();
+        const photo = photoSize();
+        if (!currentImage.value || !photo || sessionPhase.value.kind !== 'ready') return;
+        const rect = {
+          left: Math.max(0, target.x / photo.width),
+          top: Math.max(0, target.y / photo.height),
+          right: Math.min(1, (target.x + target.width) / photo.width),
+          bottom: Math.min(1, (target.y + target.height) / photo.height),
+        };
+        if (rect.right > rect.left && rect.bottom > rect.top && !isFullCrop(rect)) commitCrop(rect);
         focusedControlKey.next(null);
       }),
     ];

@@ -1,6 +1,7 @@
 import { warn } from '@/src/lib/log';
+import { smartToolbarEnabled$ } from '@/src/state/settings';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { BehaviorSubject } from 'rxjs';
+import { BehaviorSubject, combineLatest } from 'rxjs';
 
 /** Each tool path and each category or section subtree uses this many recent selections. */
 const TOOLBAR_USAGE_WINDOW = 50;
@@ -11,7 +12,14 @@ type KeyedItem = { key: string; label?: string; pluginId?: string; controls?: un
 
 const STORAGE_KEY = 'toolbar-usage';
 export const toolbarUsage = new BehaviorSubject<ToolbarUsage>({});
-export const toolbarUsage$ = toolbarUsage.asObservable();
+/**
+ * The history the toolbar is sorted by. It is read once when the app loads, so items stay where they are while the app
+ * is in use and what was used this time moves them the next time. Only clearing the history or turning the smart toolbar
+ * off or on changes it. It is empty, which is the default order, while the smart toolbar is off.
+ */
+export const toolbarOrder = new BehaviorSubject<ToolbarUsage>({});
+const historyAtStart = new BehaviorSubject<ToolbarUsage>({});
+combineLatest([historyAtStart, smartToolbarEnabled$]).subscribe(([history, enabled]) => toolbarOrder.next(enabled ? history : {}));
 
 let loaded = false;
 let writes = Promise.resolve();
@@ -82,6 +90,7 @@ void (async () => {
   }
   const recent = validUsage(combined);
   toolbarUsage.next(recent);
+  historyAtStart.next(saved);
   loaded = true;
   if (clearRequested || pruneRequested || needsRewrite || Object.keys(recent).length > 0) save(recent);
 })();
@@ -112,6 +121,7 @@ export const recordToolbarUse = (path: string, plugin?: string): void => {
 export const clearToolbarUsage = (): void => {
   clearRequested = true;
   toolbarUsage.next({});
+  historyAtStart.next({});
   if (loaded) save({});
 };
 

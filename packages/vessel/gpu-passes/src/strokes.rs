@@ -96,37 +96,26 @@ impl StrokeCanvas {
 
   /// Takes every line away.
   pub fn clear(&self) {
-    let view = self.texture.create_view(&Default::default());
-    let mut encoder = self.ctx.device.create_command_encoder(&Default::default());
-    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-      label: Some("strokes::clear"),
-      color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-        view: &view,
-        depth_slice: None,
-        resolve_target: None,
-        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
-      })],
-      depth_stencil_attachment: None,
-      timestamp_writes: None,
-      occlusion_query_set: None,
-      multiview_mask: None,
-    });
-    self.ctx.submit(encoder.finish());
+    self.record(true, &[]);
   }
 
   /// Draws each segment (`[from_x, from_y, to_x, to_y]`, in pixels of the canvas) over what is there. A segment whose two ends are
   /// the same is a dot.
   pub fn draw(&self, p_segments: &[[f32; 4]], p_style: &StrokeStyle) {
-    if p_segments.is_empty() {
-      return;
+    if !p_segments.is_empty() {
+      self.record(false, &[(p_segments, *p_style)]);
     }
+  }
+
+  /// Takes every line away and draws these, each its segments in its style, as one submission. Whatever shows the texture sees the old lines or
+  /// the new ones and never the empty canvas between them, which `clear` followed by `draw` would let it see.
+  pub fn replace(&self, p_strokes: &[(&[[f32; 4]], StrokeStyle)]) {
+    self.record(true, p_strokes);
+  }
+
+  /// One submission: the canvas cleared first if `p_clear`, then each of the strokes drawn.
+  fn record(&self, p_clear: bool, p_strokes: &[(&[[f32; 4]], StrokeStyle)]) {
     let (width, height) = self.size();
-    let uniforms: Vec<u8> = p_style
-      .color
-      .into_iter()
-      .chain([p_style.radius, p_style.edge.max(1.0), width as f32, height as f32])
-      .flat_map(f32::to_ne_bytes)
-      .collect();
     // The buffers are filled as they are made, so the GPU never reads one that a copy is still writing.
     let filled = |label: &str, usage: wgpu::BufferUsages, bytes: &[u8]| {
       let buffer = self.ctx.device.create_buffer(&wgpu::BufferDescriptor {
@@ -139,23 +128,36 @@ impl StrokeCanvas {
       buffer.unmap();
       buffer
     };
-    let style = filled("strokes::style", wgpu::BufferUsages::UNIFORM, &uniforms);
-    let segments = filled("strokes::segments", wgpu::BufferUsages::VERTEX, bytemuck::cast_slice(p_segments));
-    let bind_group = self.ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
-      label: Some("strokes::bind"),
-      layout: &self.pipeline.get_bind_group_layout(0),
-      entries: &[wgpu::BindGroupEntry { binding: 0, resource: style.as_entire_binding() }],
-    });
+    let drawn: Vec<(wgpu::BindGroup, wgpu::Buffer, u32)> = p_strokes
+      .iter()
+      .filter(|(segments, _)| !segments.is_empty())
+      .map(|(segments, style)| {
+        let uniforms: Vec<u8> = style
+          .color
+          .into_iter()
+          .chain([style.radius, style.edge.max(1.0), width as f32, height as f32])
+          .flat_map(f32::to_ne_bytes)
+          .collect();
+        let style = filled("strokes::style", wgpu::BufferUsages::UNIFORM, &uniforms);
+        let bind_group = self.ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+          label: Some("strokes::bind"),
+          layout: &self.pipeline.get_bind_group_layout(0),
+          entries: &[wgpu::BindGroupEntry { binding: 0, resource: style.as_entire_binding() }],
+        });
+        (bind_group, filled("strokes::segments", wgpu::BufferUsages::VERTEX, bytemuck::cast_slice(segments)), segments.len() as u32)
+      })
+      .collect();
     let view = self.texture.create_view(&Default::default());
     let mut encoder = self.ctx.device.create_command_encoder(&Default::default());
     {
+      let load = if p_clear { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load };
       let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("strokes::draw"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
           view: &view,
           depth_slice: None,
           resolve_target: None,
-          ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+          ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
         })],
         depth_stencil_attachment: None,
         timestamp_writes: None,
@@ -163,9 +165,11 @@ impl StrokeCanvas {
         multiview_mask: None,
       });
       pass.set_pipeline(&self.pipeline);
-      pass.set_bind_group(0, &bind_group, &[]);
-      pass.set_vertex_buffer(0, segments.slice(..));
-      pass.draw(0..6, 0..p_segments.len() as u32);
+      for (bind_group, segments, count) in &drawn {
+        pass.set_bind_group(0, bind_group, &[]);
+        pass.set_vertex_buffer(0, segments.slice(..));
+        pass.draw(0..6, 0..*count);
+      }
     }
     self.ctx.submit(encoder.finish());
   }

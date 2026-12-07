@@ -2,14 +2,7 @@ import { Color } from '@abra/core/color';
 import { gaussianBlur } from '@abra/core/filters';
 import { Area, rectOrigin } from '@abra/core/geometry';
 import { Falloff, Mask, type MaskLike } from '@abra/core/mask';
-import {
-  belongsTo,
-  derivedFor,
-  owning,
-  paintSheet,
-  type Painting,
-  type ToolContext,
-} from '@alakazam/sdk';
+import { belongsTo, derivedFor, owning, paintSheet, type Painting, type ToolContext } from '@alakazam/sdk';
 import { glowColorAt, shadeColorAt } from './makeup-gradients';
 
 type Sculpt = 'highlighter' | 'contour';

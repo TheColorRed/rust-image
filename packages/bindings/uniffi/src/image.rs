@@ -20,6 +20,13 @@ use abra::abra_core::{self, Channel, Channels, ImageExt, ImageFormat, Rect, Reso
 
 use crate::{Area, Color};
 
+/// An image of `width` x `height` pixels of one color. On a GPU it is made only when its pixels are read, and when it is blended into another
+/// picture it is made there, so a large flat card costs no buffer of pixels on the CPU and no upload. Without a GPU it is `Image.newFromColor`.
+#[uniffi::export]
+pub fn flat_color(width: u32, height: u32, color: Arc<Color>) -> Arc<Image> {
+  Arc::new(Image::from_core(abra_core::image::recipe::flat_color(width, height, color.0)))
+}
+
 /// An image: RGBA pixels, or the recipe for them (see `abra_core::image::recipe`).
 #[derive(Debug, uniffi::Object)]
 pub struct Image(RwLock<abra_core::Image>);
@@ -126,6 +133,16 @@ impl Image {
     self.0.read().unwrap().write(file, options).unwrap_or_else(|message| panic!("{message}"));
   }
 
+  /// Writes the image to a file on a worker, leaving the JavaScript thread free while a large picture is made (an image that is still
+  /// waiting for the GPU is made first) and encoded. Fails as `write` does.
+  pub async fn write_async(self: Arc<Self>, file: String, options: Option<WriterOptions>) {
+    let (sender, receiver) = futures::channel::oneshot::channel();
+    rayon::spawn(move || {
+      let _ = sender.send(self.0.read().unwrap().write(file, options));
+    });
+    receiver.await.unwrap_or_else(|_| panic!("image writer stopped before completing")).unwrap_or_else(|message| panic!("{message}"));
+  }
+
   /// Reads an image from base64 text (plain or a `data:` URI), the library's `read_base64`. The format is found from the
   /// decoded bytes.
   #[uniffi::constructor]
@@ -149,6 +166,12 @@ impl Image {
     // A copy (which shares the pixels) so no lock is held while waiting.
     let image = self.core();
     abra_core::write_base64_async(&image, format, options).await.unwrap_or_else(|message| panic!("{message}"))
+  }
+
+  /// A number that names these pixels: the same for an image and its clones, and different after any change to the pixels, size or recipe.
+  /// Use it to tell whether something worked out from an image is still for the image as it is now.
+  pub fn version(&self) -> u64 {
+    self.0.read().unwrap().version()
   }
 
   /// The width in pixels.

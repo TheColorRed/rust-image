@@ -1,11 +1,17 @@
 import type { AbraImageLike } from '@alakazam/mobile';
 import { useEffect, useMemo } from 'react';
 import { useObservable } from 'react-rx';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, ToastAndroid } from 'react-native';
+import { Color, ColorStat } from '@abra/core/color';
+import { Area } from '@abra/core/geometry';
+import { Mask } from '@abra/core/mask';
 import Svg, { Path } from 'react-native-svg';
 import { useAreaTarget } from '@/src/components/tools/draw-area';
 import { combineArea } from '@/src/lib/native/area-mask';
-import { areaPoints, encodeAreaRings, findSection, leafControls, sliderSpecs, sliderValues } from '@/src/lib/project/edit-sections';
+import { areaPoints, encodeAreaRings, findSection, leafControls, sliderSpecs, sliderValues, type SliderControl } from '@/src/lib/project/edit-sections';
+import { owning } from '@/src/lib/native/native-handles';
+import { editorPreview } from '@/src/lib/editor/editor-preview';
+import { sliderCommitRequested } from '@/src/state/commands';
 import { commitColorArea } from '@/src/lib/editor/editor-history';
 import {
   activeSectionKey,
@@ -29,6 +35,30 @@ function drawOnColorArea(key: string, stroke: DrawnPoint[], mode: DrawMode) {
   if (!image) return;
   const rings = combineArea(areaPoints(adjustments.value[key]), stroke, mode, { width: image.width(), height: image.height() });
   commitColorArea(key, encodeAreaRings(rings));
+}
+
+/** Below this colorfulness (HSV saturation) a circled part is gray, and its hue means nothing. */
+const LEAST_COLORFUL = 0.08;
+
+/** A loop was drawn to pick the color of slider `index`: the slider takes the hue of the average color inside the loop. */
+function pickColorFromPhoto(control: SliderControl, index: number, loop: DrawnPoint[]) {
+  const image = currentImage.value as AbraImageLike | null;
+  if (!image) return;
+  const [hue, saturation] = owning(keep => {
+    const mask = keep(Mask.empty(image.width(), image.height()));
+    mask.drawArea(keep(Area.fromPoints(loop.map(({ x, y }) => [x, y]))), keep(Color.white()), undefined);
+    const average = mask.colorIn(image, ColorStat.Average, 0);
+    return average ? keep(average).hsv() : [0, 0];
+  });
+  if (saturation < LEAST_COLORFUL) {
+    ToastAndroid.show('That part has almost no color. Circle something more colorful.', ToastAndroid.SHORT);
+    return;
+  }
+  const values = sliderValues(control, adjustments.value[control.key]);
+  // The color bar runs backwards, and 0 means the color is off.
+  values[index] = Math.max(0.01, 1 - hue / 360);
+  editorPreview.hide();
+  sliderCommitRequested.next({ control, value: values });
 }
 
 /**
@@ -58,11 +88,16 @@ export function ColorAreaToolController() {
               add: 'Draw to add to this color',
               subtract: 'Draw to take away from this color',
             },
+            pick: {
+              label: 'Pick',
+              hint: 'Circle the color you want to keep',
+              onPicked: (loop: DrawnPoint[]) => pickColorFromPhoto(slider!, index, loop),
+            },
             onClear: () => commitColorArea(key, null),
             onDrawn: (stroke: DrawnPoint[], mode: DrawMode) => drawOnColorArea(key, stroke, mode),
           }
         : null,
-    [key, on, index],
+    [key, on, index, slider],
   );
   useAreaTarget('color-area', target);
   // The color's area is kept in the edits, so it is copied into the list of areas while the color is open.

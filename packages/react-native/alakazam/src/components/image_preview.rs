@@ -76,6 +76,9 @@ const PHOTOS_ON_THE_GPU: usize = 2;
 /// How many tiles past the edge of the view are put on the GPU ahead of time, so a pan finds them there.
 const PREFETCHED_TILES: u32 = 1;
 
+/// A frame that takes longer than this is written to the log with where its time went.
+const TRACED_FRAME: std::time::Duration = std::time::Duration::from_millis(8);
+
 /// A frame that takes longer than this is written to the log, with how many tiles are on the GPU.
 const SLOW_FRAME: std::time::Duration = std::time::Duration::from_millis(20);
 
@@ -108,12 +111,15 @@ impl Trackable for PreviewSource {
       if size.0 == 0 || size.1 == 0 { return None }
       // An image that is still a recipe is the pixels it started from and the passes over them, so the GPU keeps those pixels
       // and a drag only changes the passes.
+      let frame_started = std::time::Instant::now();
       let image = source();
+      let composed = frame_started.elapsed();
       let shown = image.dimensions::<u32>();
       if photo.peek() != shown {
         photo.next(shown);
       }
       let (root, passes) = abra::abra_core::image::recipe::gpu_run(&image).unwrap_or_else(|| (image.clone(), Vec::new()));
+      let planned = frame_started.elapsed();
       let (photo_width, photo_height) = root.dimensions::<u32>();
       // The view is the whole box and the viewport says which part of the photo it shows, which may reach past the photo.
       let window = gpu::Window {
@@ -155,6 +161,20 @@ impl Trackable for PreviewSource {
         // Tiles that did not fit in this frame's time are drawn from blurrier ones now and put on in the frames that follow.
         busy.store(photo.wants_more(), Ordering::SeqCst);
         let took = started.elapsed();
+        // Where a frame's time went: composing the canvas, planning the GPU chain (which runs the pictures blended into it), and drawing it.
+        if cfg!(debug_assertions) && frame_started.elapsed() > TRACED_FRAME {
+          vessel::surface::log(&format!(
+            "[preview] frame {}x{} photo {}x{}: compose {:.1} ms, plan {:.1} ms, draw {:.1} ms, {} passes",
+            size.0,
+            size.1,
+            photo_width,
+            photo_height,
+            composed.as_secs_f64() * 1000.0,
+            (planned - composed).as_secs_f64() * 1000.0,
+            took.as_secs_f64() * 1000.0,
+            passes.len()
+          ));
+        }
         if took > SLOW_FRAME {
           vessel::surface::log(&format!("[preview] a frame took {} ms with {} tiles on the GPU", took.as_millis(), photo.tiles_loaded()));
         }
@@ -191,6 +211,8 @@ fn view_on_the_cpu(image: &abra::prelude::Image, viewport: &Viewport, angle: f32
 pub struct ImagePreview {
   pub(crate) image: Image,
   presented: Arc<AtomicBool>,
+  /// How many frames have been drawn, so a caller can tell when the frame for an edit it just made has reached the screen.
+  drawn: Arc<AtomicU64>,
   pub(crate) source: Arc<PreviewSource>,
 }
 
@@ -252,6 +274,11 @@ impl ImagePreview {
   pub fn has_frame(&self) -> bool {
     self.presented.load(Ordering::SeqCst)
   }
+
+  /// How many frames have been drawn so far. Read it before an edit and again after: when it has grown, the edit is on screen.
+  pub fn frames_drawn(&self) -> u64 {
+    self.drawn.load(Ordering::SeqCst)
+  }
 }
 
 impl ImagePreview {
@@ -277,16 +304,28 @@ impl ImagePreview {
 
   /// The view over a source, made to follow it and to say when a frame has been drawn.
   fn over(p_source: PreviewSource) -> Arc<Self> {
+    // The library's timing lines (what it composes, which GPU runs it makes, anything it had to do on the CPU) go to logcat with the preview's.
+    // Only in a development build.
+    if cfg!(debug_assertions) {
+      abra::abra_core::trace::set_trace_sink(Some(vessel::surface::log));
+      gpu_passes::set_trace_sink(Some(vessel::surface::log));
+    }
     let source = Arc::new(p_source);
     let image = Image::new().track(source.as_ref());
     let presented = Arc::new(AtomicBool::new(false));
+    let drawn = Arc::new(AtomicU64::new(0));
     image.subject::<Drawn>().subscribe({
       let presented = Arc::clone(&presented);
-      move |_| presented.store(true, Ordering::SeqCst)
+      let drawn = Arc::clone(&drawn);
+      move |_| {
+        presented.store(true, Ordering::SeqCst);
+        drawn.fetch_add(1, Ordering::SeqCst);
+      }
     });
     Arc::new(Self {
       image,
       presented,
+      drawn,
       source,
     })
   }
@@ -487,7 +526,7 @@ mod tests {
       Arc::new(ColorStop::new(red.clone(), 0.0)),
       Arc::new(ColorStop::new(red, 1.0)),
     ]));
-    let edges = radial_gradient(4, 4, gradient, 2.0, 2.0, 3.0, 3.0);
+    let edges = radial_gradient(4, 4, gradient, 2.0, 2.0, 3.0, 3.0, 0.0);
     // As a tool writes it: blend the edges onto the photo it was given, which is its own to change.
     blend(edges).apply(source.clone());
     replace(&view, &photo, source.core());
@@ -505,7 +544,7 @@ mod tests {
     let source = Arc::new(abra_uniffi::Image::from_core(original.clone()));
     let red = Arc::new(Color::from_rgba(50, 0, 0, 255));
     let gradient = Arc::new(Gradient::new(vec![Arc::new(ColorStop::new(red.clone(), 0.0)), Arc::new(ColorStop::new(red, 1.0))]));
-    blend(radial_gradient(4, 4, gradient, 2.0, 2.0, 3.0, 3.0)).apply(source.clone());
+    blend(radial_gradient(4, 4, gradient, 2.0, 2.0, 3.0, 3.0, 0.0)).apply(source.clone());
     replace(&view, &photo, source.core());
     assert_eq!(newest(&surface, |pixel| pixel == 50), 50);
     // Undo: the photo is put back as a copy of the original, which has the original's version.

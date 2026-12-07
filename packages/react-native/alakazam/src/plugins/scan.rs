@@ -71,7 +71,7 @@ pub struct PluginControl {
   /// The control's script, as a path on this device. Its default export is a function that returns the control.
   pub entry_path: String,
   /// Ways a person might ask for the control in their own words, so the app can find it from what they type. Empty when it lists none.
-  pub examples: Vec<String>,
+  pub assistant_phrases: Vec<String>,
 }
 
 /// A full-screen plugin editor workspace.
@@ -243,7 +243,7 @@ fn info(p_plugin: &Plugin, p_registry: &PluginRegistry) -> PluginInfo {
         root: control.root.clone(),
         path: control.path.clone(),
         entry_path: path(p_plugin, &control.entry),
-        examples: control.examples.clone(),
+        assistant_phrases: control.assistant_phrases.clone(),
       })
       .collect(),
   }
@@ -322,7 +322,7 @@ contributes:
       items:
         - path: Lipstick
           entry: a.js
-          examples: [red lips, change lip color]
+          assistant_phrases: [red lips, change lip color]
     - root: Beauty/Hair
       items:
         - path: Eyes/Color
@@ -349,8 +349,8 @@ contributes:
     assert!(pack.changelog_path.is_none());
     let controls: Vec<(&str, &str)> = pack.controls.iter().map(|control| (control.root.as_str(), control.path.as_str())).collect();
     assert_eq!(controls, [("Beauty/Makeup", "Lipstick"), ("Beauty/Hair", "Eyes/Color")]);
-    assert_eq!(pack.controls[0].examples, ["red lips", "change lip color"]);
-    assert!(pack.controls[1].examples.is_empty(), "examples are optional");
+    assert_eq!(pack.controls[0].assistant_phrases, ["red lips", "change lip color"]);
+    assert!(pack.controls[1].assistant_phrases.is_empty(), "assistant phrases are optional");
     assert!(pack.controls[0].entry_path.ends_with("a.js") && pack.controls[0].entry_path.starts_with(&pack.dir));
     assert_eq!((found.id.as_str(), found.models[0].capabilities.clone()), ("test.remover", vec!["inpaint".to_string()]));
     assert!(found.models[0].model_path.ends_with("m.onnx") && found.models[0].model_path.starts_with(&found.dir));

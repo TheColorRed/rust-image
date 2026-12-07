@@ -1,14 +1,15 @@
-import { autoTone, gradientMap, grayscale, levels } from '@abra/core/adjustments';
+import { autoTone, gradientMap, grayscale, levels, LinearGradientEffect } from '@abra/core/adjustments';
 import { blend, BlendMode } from '@abra/core/blend';
 import { Color } from '@abra/core/color';
 import { Fill, fillArea, ImageRepeat, type FillLike } from '@abra/core/fill';
 import { displace, gaussianBlur, noise } from '@abra/core/filters';
 import { Area } from '@abra/core/geometry';
-import { Channels, Image, type ImageLike } from '@abra/core/image';
-import { ColorStop, Gradient } from '@abra/core/gradient';
+import { Image, type ImageLike } from '@abra/core/image';
+import { ColorStop, Gradient, type GradientLike } from '@abra/core/gradient';
 import { type AbraImageLike } from '@alakazam/mobile';
+import { derivedFor } from '@/src/lib/editor/editor-preloads';
 import { owning } from '@/src/lib/native/native-handles';
-import { clamp } from '@/src/lib/utils/clamp';
+import type { Preloaded } from '@/src/lib/project/edit-sections';
 
 /** The 80s neon colors from dark to light, each at its place from 0 to 1 along the gradient. */
 const NEON: [number, [number, number, number]][] = [
@@ -19,8 +20,8 @@ const NEON: [number, [number, number, number]][] = [
   [1, [120, 255, 240]],
 ];
 
-/** Where the grid floor meets the sky, as a share of the photo's height from the top. */
-const HORIZON = 0.62;
+/** How high the grid floor meets the sky by default: 0 is the bottom edge of the photo and 1 the top edge. */
+export const HORIZON_HEIGHT = 0.38;
 /** The sun's size as a share of the photo's shorter side, and how far it sinks below the horizon as a share of its radius. */
 const SUN_RADIUS = 0.24;
 const SUN_SINK = 0.85;
@@ -69,23 +70,45 @@ const GRAIN = 0.12;
  * mis-aligned screen, and a light analog grain goes on top. At 0 the photo is unchanged and at 1 it is fully vaporwave. Values in
  * between fade from one to the other. `parts` says whether the striped sun and the grid floor (with its dark ground) are drawn,
  * and the color of the grid's lines as red, green and blue from 0 to 255; the color, glow, fringe and grain are always there.
+ * `horizon` is how high the floor meets the sky, from 0 (the bottom edge) to 1 (the top edge).
  */
 export const vaporwave = (
   photo: AbraImageLike,
   amount: number,
-  parts: { sun: boolean; grid: boolean; gridColor: [number, number, number] },
+  parts: { sun: boolean; grid: boolean; gridColor: [number, number, number]; horizon: number },
+  context?: { preloaded?: Preloaded; scale: number },
 ): void =>
   owning(keep => {
     if (amount <= 0) return;
+    const width = photo.width();
+    const height = photo.height();
+    const short = Math.min(width, height);
+    const thickness = Math.max(1, short * GRID_LINE);
+    // What comes from the photo alone, and not from the horizon or any other setting, is made once for a photo on the screen and kept
+    // while a slider is dragged (the drag asks again for every move). The editor owns what is kept, so it is not freed here. A full-size
+    // photo is made once for the save, and is not kept.
+    const kept = context && context.scale < 1 ? context.preloaded : undefined;
+    const fromPhoto = (name: string, make: (own: <V>(value: V) => V) => ImageLike): ImageLike => {
+      // What `make` returns is not one of the things it keeps, which are freed when it is done.
+      const made = () => owning(own => make(own));
+      return kept
+        ? (derivedFor(kept, `vaporwave-${name}`, `${photo.version()}:${width}x${height}`, made) as ImageLike)
+        : keep(made());
+    };
     const stops = NEON.map(([place, rgb]) => keep(new ColorStop(keep(Color.fromRgb(...rgb)), place)));
     const gradient = keep(new Gradient(stops));
-    const map = keep(photo.clone());
-    keep(autoTone()).apply(map);
-    keep(gradientMap(gradient)).apply(map);
+    // The photo stretched to the whole range and mapped to the neon colors, which is what the look is drawn on.
+    const base = fromPhoto('base', own => {
+      const toned = photo.clone();
+      own(autoTone()).apply(toned);
+      own(gradientMap(gradient)).apply(toned);
+      return toned;
+    });
+    const map = keep(base.clone());
 
-    const width = map.width();
-    const height = map.height();
-    const horizon = height * HORIZON;
+    // The horizon as a share of the photo's height from the top, which is how the drawing below measures it.
+    const horizonShare = 1 - Math.min(1, Math.max(0, parts.horizon));
+    const horizon = height * horizonShare;
     const floor = height - horizon;
     const black = keep(Color.fromRgb(0, 0, 0));
     const solid = (rgb: [number, number, number]) => keep(Fill.solid(keep(Color.fromRgb(...rgb))));
@@ -95,24 +118,23 @@ export const vaporwave = (
       paint(layer, fill, [[0, top], [width, top], [width, bottom], [0, bottom]]);
 
     const frame = keep(Area.fromPoints([[0, 0], [width, 0], [width, height], [0, height]]));
-    // A fill whose color changes from the top of the photo to the bottom: one pixel wide, a row for each row of the photo, and
-    // repeated across it. It is one fill, where a band for each step would be one for every step.
-    const ramp = (colorAt: (y: number) => number[]) => {
-      const pixels = new Uint8Array(height * 4);
-      for (let y = 0; y < height; y++) pixels.set([...colorAt(y + 0.5), 255], y * 4);
-      const column = keep(Image.newFromPixels(1, height, pixels.buffer, Channels.Rgba));
+    // A fill whose color changes from the top of the photo to the bottom: a gradient drawn down a column one pixel wide, a row for
+    // each row of the photo, and repeated across it. It is one fill, where a band for each step would be one for every step.
+    const ramp = (gradient: GradientLike, from: number, to: number) => {
+      const column = keep(Image.newFromColor(1, height, black));
+      keep(LinearGradientEffect.between(gradient, [0, from], [0, to])).apply(column);
       return keep(keep(Fill.image(column)).withRepeat(ImageRepeat.Both));
     };
 
-    const short = Math.min(width, height);
     // The sun: a circle of sunset colors, cut by dark stripes that get thicker toward the bottom, and sliced off at the horizon.
     if (parts.sun) {
       const radius = short * SUN_RADIUS;
       const sunY = horizon - radius * SUN_SINK;
-      const colors = ramp(y => {
-        const place = clamp((y - (sunY - radius)) / (radius * 2), 0, 1);
-        return SUN_TOP.map((top, c) => Math.round(top + (SUN_BOTTOM[c] - top) * place));
-      });
+      const colors = ramp(
+        keep(Gradient.fromTo(keep(Color.fromRgb(...SUN_TOP)), keep(Color.fromRgb(...SUN_BOTTOM)))),
+        sunY - radius,
+        sunY + radius,
+      );
       const disc = keep(Image.newFromColor(width, height, black));
       keep(fillArea(keep(Area.circle({ x: width / 2, y: sunY }, radius)), solid([255, 255, 255]))).apply(disc);
       for (let cut = 0; cut < SUN_CUTS; cut++) {
@@ -127,17 +149,26 @@ export const vaporwave = (
     if (parts.grid) {
       // The floor is dark, so the grid glows against it: the photo is darkened from the horizon down, most at the bottom edge.
       const shade = keep(Image.newFromColor(width, height, keep(Color.fromRgb(255, 255, 255))));
-      const darkening = ramp(y => {
-        const level = Math.round(255 * (y < horizon ? 1 : FLOOR_DARK_NEAR + (FLOOR_DARK_FAR - FLOOR_DARK_NEAR) * Math.min(1, (y - horizon) / floor)));
-        return [level, level, level];
-      });
+      // White down to the horizon, then a step to the dark of the near floor and on to the darkest at the bottom edge.
+      const gray = (level: number) => keep(Color.fromRgb(Math.round(255 * level), Math.round(255 * level), Math.round(255 * level)));
+      const darkening = ramp(
+        keep(
+          new Gradient([
+            keep(new ColorStop(gray(1), 0)),
+            keep(new ColorStop(gray(1), horizonShare)),
+            keep(new ColorStop(gray(FLOOR_DARK_NEAR), horizonShare)),
+            keep(new ColorStop(gray(FLOOR_DARK_FAR), 1)),
+          ]),
+        ),
+        0,
+        height,
+      );
       keep(fillArea(frame, darkening)).apply(shade);
       keep(keep(blend(shade)).withMode(BlendMode.Multiply)).apply(map);
 
       const grid = keep(Image.newFromColor(width, height, black));
       const lineFill = solid(parts.gridColor);
       const stroke = (points: number[][]): void => paint(grid, lineFill, points);
-      const thickness = Math.max(1, Math.min(width, height) * GRID_LINE);
       // Lines that run away from the viewer: each leaves the vanishing point and reaches the bottom edge at its own place.
       for (let i = -RAYS; i <= RAYS; i++) {
         const bottom = width / 2 + i * width * RAY_SPACING;
@@ -164,14 +195,20 @@ export const vaporwave = (
       }
       // The photo's own light rides on the grid: lines fade out where the photo is dark, so trees, people and buildings cover them
       // and the grid seems to sit on the ground behind, and they glow brighter over light ground.
-      const light = keep(photo.clone());
-      keep(autoTone()).apply(light);
-      keep(grayscale()).apply(light);
-      keep(levels(0, 255 * LIGHT_REACH)).apply(light);
-      keep(gaussianBlur(Math.max(1, thickness))).apply(light);
+      const light = fromPhoto('light', own => {
+        const lit = photo.clone();
+        own(autoTone()).apply(lit);
+        own(grayscale()).apply(lit);
+        own(levels(0, 255 * LIGHT_REACH)).apply(lit);
+        own(gaussianBlur(Math.max(1, thickness))).apply(lit);
+        return lit;
+      });
       // The lines also bend to follow the land: the brighter the photo, the higher they ride, like a wireframe draped over terrain.
-      const terrain = keep(light.clone());
-      keep(gaussianBlur(Math.max(2, short * TERRAIN_SMOOTH))).apply(terrain);
+      const terrain = fromPhoto('terrain', own => {
+        const land = light.clone();
+        own(gaussianBlur(Math.max(2, short * TERRAIN_SMOOTH))).apply(land);
+        return land;
+      });
       keep(displace(terrain, 0, -short * GRID_BEND)).apply(grid);
       keep(keep(blend(light)).withMode(BlendMode.Multiply)).apply(grid);
       keep(gaussianBlur(Math.max(1, thickness * 0.5))).apply(grid);

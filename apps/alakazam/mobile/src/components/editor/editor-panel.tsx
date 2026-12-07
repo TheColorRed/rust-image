@@ -10,7 +10,7 @@ import { PersonSelectionToolController } from '@/src/components/tools/person-sel
 import { missingModels } from '@/src/lib/ai/ai-model-availability';
 import { aiModelsRequested } from '@/src/state/ai-models';
 import { pluginControlsVersion$ } from '@/src/state/plugins';
-import { orderToolbarSections, recordToolbarUse, toolbarUsage, toolbarUsage$, toolbarPath } from '@/src/state/toolbar-usage';
+import { orderToolbarSections, recordToolbarUse, toolbarOrder, toolbarPath } from '@/src/state/toolbar-usage';
 import { useActionPreview } from '@/src/hooks/useActionPreview';
 import { BLEMISH_TOOL_KEY, CROP_TOOL_KEY, RED_EYE_TOOL_KEY, EDIT_SECTIONS, appliesOnSelect, groupPath, findSection, isMultiSlider, type EditControl, type PickerControl, leafControls, mixedParent, sliderDefault, sliderSpecs } from '@/src/lib/project/edit-sections';
 import { commitSlider, redoHistory, removeSlider, toggleAction, undoHistory } from '@/src/lib/editor/editor-history';
@@ -46,9 +46,9 @@ export function EditorPanel({
 }) {
   // A plugin that adds or takes away controls changes what the panel lists, so it reads them again then.
   useObservable(pluginControlsVersion$, 0);
-  const recentToolbarUse = useObservable(toolbarUsage$, toolbarUsage.value);
+  const toolbarHistory = useObservable(toolbarOrder, toolbarOrder.value);
   const activeKey = useObservable(activeSectionKey$, 'section-colorization');
-  const orderedSections = useMemo(() => orderToolbarSections(EDIT_SECTIONS, recentToolbarUse), [recentToolbarUse]);
+  const orderedSections = useMemo(() => orderToolbarSections(EDIT_SECTIONS, toolbarHistory), [toolbarHistory]);
   const canUndo = useObservable(canUndo$, false);
   const canRedo = useObservable(canRedo$, false);
   const { colors } = useTheme();

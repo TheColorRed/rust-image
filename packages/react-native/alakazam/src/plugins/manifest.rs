@@ -132,7 +132,7 @@ pub struct ControlContribution {
   /// The control's script, relative to the plugin's folder. Its default export is a function that returns the control.
   pub entry: String,
   /// Ways a person might ask for the control in their own words, such as `remove the person`, so the app can find it from what they type.
-  pub examples: Vec<String>,
+  pub assistant_phrases: Vec<String>,
 }
 
 /// A file of a plugin that is downloaded to install it, and the SHA-256 it must have.
@@ -657,13 +657,19 @@ impl PluginManifest {
             "{place} has the control `{path}` under `root: {root}` more than once"
           )));
         }
-        let examples = texts(node, "examples")
-          .map_err(|error| PluginError::invalid_manifest(format!("The control `{path}` under `root: {root}`: {error}")))?;
+        if node.as_mapping_get("examples").is_some() {
+          return Err(PluginError::invalid_manifest(format!(
+            "The control `{path}` under `root: {root}` uses `examples`; rename it to `assistant_phrases`"
+          )));
+        }
+        let assistant_phrases = texts(node, "assistant_phrases").map_err(|error| {
+          PluginError::invalid_manifest(format!("The control `{path}` under `root: {root}`: {error}"))
+        })?;
         controls.push(ControlContribution {
           root: root.clone(),
           path,
           entry,
-          examples,
+          assistant_phrases,
         });
       }
     }
@@ -825,6 +831,10 @@ files:
       "        - path: Lipstick\n          entry: a.js\n        - path: lipstick\n          entry: b.js\n"
     ))
     .contains("more than once"));
+    assert!(
+      error(&one("        - path: Lipstick\n          entry: a.js\n          examples: [red lips]\n"))
+        .contains("rename it to `assistant_phrases`")
+    );
     // The same name under another root is another control.
     let twice = with(
       "    - root: Beauty\n      items:\n        - path: Color\n          entry: a.js\n    - root: Other\n      items:\n        - path: Color\n          entry: b.js\n",

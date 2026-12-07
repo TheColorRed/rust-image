@@ -146,6 +146,11 @@ export type Rand = import('rand-seed').default;
 export declare function randomBetween(rand: Rand, min: number, max: number): number;
 /** The numbers 0 up to `count` in an order drawn from `rand`. */
 export declare function shuffled(count: number, rand: Rand): number[];
+/** Reads pictures from files, `atOnce` (4 by default) at a time, off the JavaScript thread, so a long list never holds every full-size picture in memory together. When `within` gives a path a box (width, height), a picture bigger than it is shrunk in place right after it is read, to the smallest size that still covers the box with its own proportions; `shrunk` says it was. A path listed twice is read once. Calls that overlap share one limit of 4, and one whose `stop` says true reads no more and gives what it has. The caller releases the pictures. If any file fails, the others are released and the first error is thrown. */
+export declare function readPictures(
+  paths: string[],
+  options?: { atOnce?: number; within?: (path: string) => [number, number] | undefined; stop?: () => boolean },
+): Promise<Map<string, { picture: ImageLike; shrunk: boolean }>>;
 /** The circle round each ring of an area (rings are `[x, y]` fractions of the photo), in pixels of a photo `width` by `height`: the middle of the ring's box and half its diagonal. */
 export declare function areaSpots(rings: number[][][], width: number, height: number): { x: number; y: number; radius: number }[];
 
@@ -237,6 +242,27 @@ export type StabilityResult = {
   outputFormat: StabilityOutputFormat;
 };
 
+/** One visible object found in an image. Coordinates are normalized from 0 to 1, from the top-left of the image. */
+export type FindLocation = { center: [number, number]; path: [number, number][] };
+/** All visible objects matching a description, with the best matches first. */
+export type FindResult = FindLocation[];
+
+/** The image geometry an assistant-driven tool needs. */
+export type AssistantTargetKind = 'mask' | 'points' | 'rect';
+/** How a control asks the assistant to locate what it operates on. */
+export type AssistantTargetSpec = {
+  kind: AssistantTargetKind;
+  /** An existing read setting that names the target. When omitted, the assistant asks for a setting named `target`. */
+  setting?: string;
+  /** Tells the text reader what visible things to extract from the request. */
+  description: string;
+};
+/** The located geometry, translated from normalized find coordinates into pixels of the current image. */
+export type AssistantTarget =
+  | { kind: 'mask'; paths: [number, number][][] }
+  | { kind: 'points'; points: { x: number; y: number; radius: number }[] }
+  | { kind: 'rect'; rect: { x: number; y: number; width: number; height: number } };
+
 /** One setting a control can take from words, as `app.cloud.understand` reads it. */
 export type TextSetting =
   | { name: string; type: 'number'; description: string; min: number; max: number }
@@ -263,7 +289,7 @@ export type TextEdit =
 /**
  * How a control takes its settings from what a person typed ("red lipstick" sets the Lipstick color): the `settings` the server reads out of
  * the words, and the `edit` that what was read becomes, or `undefined` when it says nothing the control can use. `current` is what a slider
- * holds now. The examples a person might type to find the control are in the plugin's `plugin.yml`.
+ * holds now. The phrases a person might type to find the control are in the plugin's `plugin.yml` as `assistant_phrases`.
  */
 export type FromText = {
   settings: TextSetting[];
@@ -273,7 +299,8 @@ export type FromText = {
 /**
  * A `FromText` for one amount of a slider: "a lot more tan", "smooth my skin a little". The amount is read in percent and put on the
  * slider's range; a `signed` slider goes both ways from nothing, its percent from -100 to 100. `at` is the place in a slider that holds
- * several values; `whole` rounds to a whole number.
+ * several values; `whole` rounds to a whole number. `name` is the setting's name, `amount` unless the control reads several amounts
+ * (`combinedFromText`).
  */
 export declare function amountFromText(options: {
   slider: string;
@@ -283,6 +310,7 @@ export declare function amountFromText(options: {
   signed?: boolean;
   at?: number;
   whole?: boolean;
+  name?: string;
 }): FromText;
 
 /**
@@ -295,8 +323,26 @@ export declare function colorFromText(options: {
   values: (hue: number, saturation: number, brightness: number, label: string) => (number | undefined)[];
 }): FromText;
 
-/** A control a person can find by typing (`app.controls.findable`): its key, the name they see, how they might ask for it, and the settings it takes from words, if any. */
-export type FindableControl = { key: string; label: string; examples: string[]; settings?: TextSetting[]; cloud?: boolean };
+/**
+ * Several settings of one slider from words at once: "a soft, light pink blush, not too strong" sets the color, softness and strength
+ * together. Each part reads its own settings (their names must differ) and sets its own places of the slider; what they read becomes one
+ * edit. Where two parts set the same place the later one wins, so list a color before the amounts that refine it.
+ */
+export declare function combinedFromText(...parts: FromText[]): FromText;
+
+/**
+ * A control a person can find by typing (`app.controls.findable`): its key, the name they see, where it is (the section and groups on the
+ * way to it, such as "Beauty > Makeup"), how they might ask for it, and the settings it takes from words, if any.
+ */
+export type FindableControl = {
+  key: string;
+  label: string;
+  place: string;
+  assistantPhrases: string[];
+  settings?: TextSetting[];
+  cloud?: boolean;
+  assistantTarget?: AssistantTargetSpec;
+};
 
 /** What an assistant answers for a request: the controls that match best (best first, at most a few), and the one it changed, if any. */
 export type AssistantAnswer = {
@@ -546,14 +592,14 @@ export declare const app: {
   };
   /** Every control of the editor, the app's own and every plugin's, to find one from what a person typed and set it. */
   controls: {
-    /** The controls a person can find by typing, the ones that list examples. */
+    /** The controls a person can find by typing, the ones that list assistant phrases. */
     findable(): FindableControl[];
     /**
      * Makes the edit `read` describes on the control `key` (the control says how, with its `fromText`) and shows the control, as if the person
      * had set it: one step to undo. A tool runs with the answers read for its dialog, and this waits until it is done. False when there is
      * no such control, it takes nothing from words, or `read` says nothing it can use.
      */
-    apply(key: string, read: ReadSettings): Promise<boolean>;
+    apply(key: string, read: ReadSettings, locations?: FindResult): Promise<boolean>;
     /** Shows the control `key` in the editor without changing it. False when there is no such control. */
     open(key: string): boolean;
   };
@@ -563,6 +609,12 @@ export declare const app: {
    * gives nothing back. Pictures go as base64 text (`writeBase64Async`) and come back the same way (`Image.readBase64Async`).
    */
   cloud: {
+    /**
+     * Finds all visible objects that match `text`. The app sends a proportionally scaled copy of `image`; it never changes the caller's
+     * image. Each `center` is `[x, y]`; each `path` is an outline of `[x, y]` points, using the four corners for a box. Coordinates are
+     * normalized from 0 to 1: multiply by `image.width()` and `image.height()` to get image pixels. Returns `[]` for no matches.
+     */
+    find(text: string, image: ImageLike, signal?: AbortSignal): Promise<FindResult>;
     /**
      * Runs one Stability AI image service (Inpaint, Erase, Search and Replace, Remove Background, Style Transfer, ...) with the parameters
      * that service takes, and gives the picture it made. Each costs money per picture. Fails when the service makes no picture (its content
@@ -772,6 +824,8 @@ export type ToolControl<T = unknown> = {
   kind: 'tool';
   key: string;
   label: string;
+  /** The image geometry the assistant locates before running this tool. */
+  assistantTarget?: AssistantTargetSpec;
   /** Selects an app-provided panel for this tool, when needed. */
   panel?: string;
   /** What the `area` panel shows for this tool. */
@@ -781,7 +835,8 @@ export type ToolControl<T = unknown> = {
   /**
    * The panel's action. The `area` and `photo` panels pass the answers to their `ask`, by name (an empty object when they ask nothing).
    * Return the work's promise (`return edit(...)`), not `void`: the assistant runs steps one after another and waits for it, so a second
-   * step does not start from the photo before the first was done.
+   * step does not start from the photo before the first was done. When `assistantTarget` is set, the assistant adds `assistantTarget` to
+   * this value in the declared kind and in pixels of the current image.
    */
   onApply?: (value?: unknown) => unknown;
   /** True for a tool that sends the photo to a cloud service that costs money (Stability AI). The assistant prefers a tool on the device. */

@@ -4,20 +4,15 @@
 
 use std::sync::{Arc, Mutex};
 
-use abra::abra_core::{Area, Fill, Image as Pixels, LineCap, Path};
-use abra::drawing::prelude::fill;
 use vessel::prelude::*;
 
-use crate::components::{camera::Camera, image_preview::ImagePreview, layer};
+use crate::components::overlay_lines::{Line, Overlay, SHADOW, WHITE, circle, dot, square, through};
+use crate::components::{camera::Camera, image_preview::ImagePreview};
 
 /// The radius of a handle's dot, in dp.
 const HANDLE_RADIUS: f32 = 12.0;
 /// How close a finger has to land to a handle to take it, in dp.
 const GRAB: f32 = 26.0;
-/// The dark that goes under the white of a handle and a line, so they show on light and dark parts of the photo alike.
-const SHADOW: [u8; 4] = [0, 0, 0, 115];
-const WHITE: [u8; 4] = [255, 255, 255, 255];
-
 /// How a handle looks, so which is which can be told at a glance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum HandleShape {
@@ -41,7 +36,7 @@ pub enum Joined {
 }
 
 /// How far from the middle of a handle it reaches, in pixels: the dot, the dark round it and a pixel for the smoothing at the edge.
-fn reach(p_density: f32) -> f32 {
+pub(super) fn reach(p_density: f32) -> f32 {
   ((HANDLE_RADIUS + 3.0) * p_density).ceil() + 1.0
 }
 
@@ -55,7 +50,7 @@ struct Held {
   finger: (f32, f32),
 }
 
-/// The handles, where they are on the photo, and the children that show them.
+/// The handles and where they are on the photo.
 struct Parts {
   /// Where each handle is on the photo, as shares of the photo (0 to 1 across and down), so they mean the same at any size of the photo.
   points: BehaviorSubject<Vec<(f32, f32)>>,
@@ -68,12 +63,10 @@ struct Parts {
   density: f32,
   /// Whether a handle is held on the photo, so it cannot be moved off it.
   inside: bool,
-  /// The child that shows each handle, in the order of the points.
-  handles: Vec<Component>,
+  count: usize,
+  /// What draws the handles and what joins them, told of every change.
+  overlay: Overlay,
   held: Mutex<Option<Held>>,
-  /// Held while the handles are put in place, so two changes at once cannot leave a handle where the older one put it. Nothing else takes it, and
-  /// putting a handle in place never comes back here, so it cannot be waited for in a circle.
-  arranging: Mutex<()>,
 }
 
 impl Parts {
@@ -86,25 +79,6 @@ impl Parts {
   /// A place on the photo, as shares of it, as a place in the preview in pixels.
   fn in_view(&self, p_camera: &Camera, p_point: (f32, f32)) -> (f32, f32) {
     p_camera.to_view((p_point.0 * p_camera.photo.0, p_point.1 * p_camera.photo.1), self.view_size())
-  }
-
-  /// Puts each handle's child where its point is, or takes it away when the point is out of sight.
-  fn arrange(&self) {
-    let _arranging = self.arranging.lock().unwrap();
-    let (camera, points) = (self.camera.peek(), self.points.peek());
-    let reach = reach(self.density);
-    let side = (reach * 2.0) as u32;
-    for (index, handle) in self.handles.iter().enumerate() {
-      let spot = camera.zip(points.get(index)).map(|(camera, point)| {
-        let (x, y) = self.in_view(&camera, *point);
-        (x + self.overscan as f32 - reach, y + self.overscan as f32 - reach)
-      });
-      match spot {
-        Some((x, y)) if x.is_finite() && y.is_finite() && x >= 0.0 && y >= 0.0 => handle.place(x.round() as u32, y.round() as u32, side, side),
-        // Not in sight, or further out than the room round the preview: the handle is not shown.
-        _ => handle.place(0, 0, 0, 0),
-      }
-    }
   }
 
   /// The handle nearest to a place in the preview, when it is near enough to be taken.
@@ -146,46 +120,23 @@ impl Parts {
     if let Some(point) = points.get_mut(held.index) {
       *point = share;
       self.points.next(points);
-      self.arrange();
+      self.overlay.revisions.bump();
     }
   }
 }
 
-/// A line through `p_points`, `p_width` wide, with round ends.
-fn stroke(p_image: &mut Pixels, p_points: &[(f32, f32)], p_width: f32, p_color: [u8; 4]) {
-  let mut path = Path::new();
-  for (index, point) in p_points.iter().enumerate() {
-    if index == 0 {
-      path.move_to(*point);
-    } else {
-      path.line_to(*point);
-    }
-  }
-  fill(path.stroke(p_width).with_cap(LineCap::Round), Fill::solid(p_color)).apply(p_image);
-}
-
-/// The picture of one handle in the middle of a square of `p_size` pixels.
-fn handle_picture(p_shape: HandleShape, p_density: f32, p_size: (u32, u32)) -> Pixels {
-  let mut image = Pixels::new(p_size.0, p_size.1);
-  let middle = (p_size.0 as f32 / 2.0, p_size.1 as f32 / 2.0);
+/// One handle with its middle at `p_middle`.
+pub(super) fn handle_lines(p_shape: HandleShape, p_density: f32, p_middle: (f32, f32)) -> Vec<Line> {
   let (radius, density) = (HANDLE_RADIUS * p_density, p_density);
   match p_shape {
-    HandleShape::Dot => {
-      fill(Area::circle(middle, radius + 1.5 * density), Fill::solid(SHADOW)).apply(&mut image);
-      fill(Area::circle(middle, radius), Fill::solid(WHITE)).apply(&mut image);
-    }
-    HandleShape::Ring => {
-      fill(Area::circle(middle, radius), Fill::solid([255, 255, 255, 38])).apply(&mut image);
-      fill(Area::circle(middle, radius + density).stroke(2.0 * density), Fill::solid(SHADOW)).apply(&mut image);
-      fill(Area::circle(middle, radius - 1.5 * density).stroke(3.0 * density), Fill::solid(WHITE)).apply(&mut image);
-    }
-    HandleShape::Square => {
-      let (shadow, body) = (radius * 0.9 + 1.5 * density, radius * 0.9);
-      fill(Area::rect((middle.0 - shadow, middle.1 - shadow), (shadow * 2.0, shadow * 2.0)), Fill::solid(SHADOW)).apply(&mut image);
-      fill(Area::rect((middle.0 - body, middle.1 - body), (body * 2.0, body * 2.0)), Fill::solid(WHITE)).apply(&mut image);
-    }
+    HandleShape::Dot => vec![dot(p_middle, radius + 1.5 * density, SHADOW), dot(p_middle, radius, WHITE)],
+    HandleShape::Ring => vec![
+      dot(p_middle, radius, [255, 255, 255, 38]),
+      through(&circle(p_middle, radius + density, 1.0), 2.0 * density, SHADOW),
+      through(&circle(p_middle, radius - 1.5 * density, 1.0), 3.0 * density, WHITE),
+    ],
+    HandleShape::Square => vec![square(p_middle, radius * 0.9 + 1.5 * density, SHADOW), square(p_middle, radius * 0.9, WHITE)],
   }
-  image
 }
 
 /// Handles over the photo: points that a finger grabs and moves, joined by a line or an outline if the tool wants, and kept on the same place of the
@@ -196,12 +147,12 @@ fn handle_picture(p_shape: HandleShape, p_density: f32, p_size: (u32, u32)) -> P
 /// the touch to the handles (`drag_to`, `end_drag`) when it is, and to the preview when it is not. The caller reads `points` as they move, to show the
 /// tool's result, and when the finger lifts, to save it.
 ///
-/// It is made of Vessel children: a line or outline over the whole view, drawn again when a point or the camera moves, and a small child for each
-/// handle that is drawn once and only moved. Show it on a view that reaches `overscan` pixels past the preview on every side, so a handle at the preview's
+/// The handles and what joins them are drawn by the GPU, again when a point or the camera moves. Show it on a view that reaches `overscan` pixels past the preview on every side, so a handle at the preview's
 /// edge is not cut in half; every place the caller gives or reads is in the preview's own pixels.
 #[derive(uniffi::Object, Component)]
 pub struct Handles {
-  root: Container,
+  /// The overlay itself, and not an image inside a container: only the component a view shows can show a picture that is on the GPU.
+  image: Image,
   parts: Arc<Parts>,
   /// What keeps the handles on the same part of the photo as the view they follow (see [`follow`](Self::follow)).
   following: Mutex<Option<Subscription>>,
@@ -223,60 +174,45 @@ impl Handles {
     let points = BehaviorSubject::new(shares(&points));
     let camera = BehaviorSubject::new(None::<Camera>);
 
-    let root = Container::new();
-    if joined != Joined::Nothing {
-      // The line or outline: it depends on the points and the camera, and is drawn again when either moves.
-      let line = layer("handles-line", {
-        let (points, camera) = (points.clone(), camera.clone());
-        move |size| {
-          let (points, camera) = (points.value(), camera.value());
-          let mut image = Pixels::new(size.0, size.1);
-          let Some(camera) = camera else { return image };
-          let view = (size.0.saturating_sub(overscan * 2), size.1.saturating_sub(overscan * 2));
-          let mut shape: Vec<(f32, f32)> = points
-            .iter()
-            .map(|point| {
-              let (x, y) = camera.to_view((point.0 * camera.photo.0, point.1 * camera.photo.1), view);
-              (x + overscan as f32, y + overscan as f32)
-            })
-            .collect();
-          if joined == Joined::Outline && !shape.is_empty() {
-            shape.push(shape[0]);
-          }
-          if shape.len() >= 2 {
-            stroke(&mut image, &shape, 4.0 * density, SHADOW);
-            stroke(&mut image, &shape, 2.0 * density, WHITE);
-          }
-          image
+    let overlay = Overlay::new({
+      let (points, camera, shapes) = (points.clone(), camera.clone(), shapes.clone());
+      move |size| {
+        let (Some(camera), points) = (camera.peek(), points.peek()) else { return Vec::new() };
+        let view = (size.0.saturating_sub(overscan * 2), size.1.saturating_sub(overscan * 2));
+        let mut places: Vec<(f32, f32)> = points
+          .iter()
+          .map(|point| {
+            let (x, y) = camera.to_view((point.0 * camera.photo.0, point.1 * camera.photo.1), view);
+            (x + overscan as f32, y + overscan as f32)
+          })
+          .collect();
+        let handles: Vec<Line> = shapes.iter().zip(&places).flat_map(|(shape, place)| handle_lines(*shape, density, *place)).collect();
+        if joined == Joined::Outline && !places.is_empty() {
+          places.push(places[0]);
         }
-      });
-      root.add(&line);
-    }
-    let handles: Vec<Component> = shapes.iter().map(|shape| {
-      let shape = *shape;
-      layer("handles-handle", move |size| handle_picture(shape, density, size))
-    }).collect();
-    for handle in &handles {
-      root.add(handle);
-    }
+        let mut lines = Vec::new();
+        if joined != Joined::Nothing {
+          lines.push(through(&places, 4.0 * density, SHADOW));
+          lines.push(through(&places, 2.0 * density, WHITE));
+        }
+        lines.extend(handles);
+        lines
+      }
+    });
+    let image = Image::new().track(&overlay);
 
     let parts = Arc::new(Parts {
       points,
       camera,
-      size: root.size().clone(),
+      size: image.size().clone(),
       overscan,
       density,
       inside: inside_photo,
-      handles,
+      count: shapes.len(),
+      overlay,
       held: Mutex::new(None),
-      arranging: Mutex::new(()),
     });
-    parts.arrange();
-    root.keep(root.size().subscribe({
-      let parts = Arc::clone(&parts);
-      move |_| parts.arrange()
-    }));
-    Arc::new(Self { root, parts, following: Mutex::new(None) })
+    Arc::new(Self { image, parts, following: Mutex::new(None) })
   }
 
   /// How many pixels past the preview on every side the view that shows this has to reach, so a handle at the preview's edge is whole.
@@ -290,7 +226,7 @@ impl Handles {
     let parts = Arc::clone(&self.parts);
     let following = preview.follow_camera(move |camera| {
       parts.camera.next(Some(camera));
-      parts.arrange();
+      parts.overlay.revisions.bump();
     });
     // The old subscription is let go outside the lock.
     let before = self.following.lock().unwrap().replace(following);
@@ -307,12 +243,12 @@ impl Handles {
   /// # Panics
   /// When there are not as many points as there are handles.
   pub fn set_points(&self, points: Vec<f64>) {
-    assert_eq!(points.len(), self.parts.handles.len() * 2, "a place (x, y) for each handle");
+    assert_eq!(points.len(), self.parts.count * 2, "a place (x, y) for each handle");
     if self.parts.held.lock().unwrap().is_some() {
       return;
     }
     self.parts.points.next(shares(&points));
-    self.parts.arrange();
+    self.parts.overlay.revisions.bump();
   }
 
   /// The place of the handle at a place in the preview (in pixels from its top left corner) in the order they were given, or -1 when none is near
@@ -353,7 +289,7 @@ mod tests {
   use std::time::Duration;
 
   use super::*;
-  use crate::components::pixel;
+  use crate::components::{frame_of, overlay_lines::painted, pixel};
 
   /// A view of a 100 x 50 photo, whose size is set as the first picture would set it.
   fn preview() -> Arc<ImagePreview> {
@@ -374,9 +310,10 @@ mod tests {
     (handles, preview)
   }
 
+  /// What the handles show, drawn by the CPU so its pixels can be read.
   fn render(p_handles: &Handles) -> Frame {
-    let mut component = p_handles.component().clone();
-    component.render(Duration::ZERO)
+    let size = p_handles.parts.size.peek();
+    frame_of(&painted(&(p_handles.parts.overlay.paint)(size), size))
   }
 
   fn close(p_a: &[f64], p_b: &[f64]) -> bool {
@@ -470,15 +407,6 @@ mod tests {
     let overscan = handles.overscan();
     handles.size().next((200 + overscan * 2, 100 + overscan * 2));
     handles.follow(preview());
-    for (index, handle) in handles.parts.handles.iter().enumerate() {
-      let mut child = handle.clone();
-      let side = overscan * 2;
-      child.size().next((side, side));
-      let frame = child.render(Duration::ZERO);
-      assert_eq!(frame.width, side, "handle {index} has the room to be whole");
-      let edge: Vec<[u8; 4]> = (0..side).flat_map(|at| [(0, at), (side - 1, at), (at, 0), (at, side - 1)]).map(|(x, y)| pixel(&frame, x, y)).collect();
-      assert!(edge.iter().all(|pixel| pixel[3] == 0), "handle {index} reaches the edge of its child");
-    }
     // The first is at the preview's top left corner, which is `overscan` pixels in from the component's.
     let frame = render(&handles);
     assert_eq!(pixel(&frame, overscan, overscan), WHITE);

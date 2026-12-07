@@ -26,6 +26,26 @@ let renderCache: Record<string, RenderCache | undefined> = {};
 
 const cacheKey = (full: boolean, variant = 'main') => `${full ? 'full' : 'screen'}:${variant}`;
 
+/** The control a variant renders for: a slider's two variants (`slider:<key>:before` and `:rest`) belong to the same one. */
+const ownerOf = (variant: string) => (variant.startsWith('slider:') ? variant.split(':').slice(0, 2).join(':') : variant);
+
+/**
+ * Frees the variants that belong to another control than `variant`'s. Only the main stack and the control being worked on keep their
+ * steps, as Photoshop keeps one live render and not one per tool used: each variant holds a picture per step, and keeping one for every
+ * control touched in a session grew until Android killed the app.
+ */
+const keepOnlyVariantsOf = (full: boolean, variant: string) => {
+  const owner = ownerOf(variant);
+  const prefix = `${full ? 'full' : 'screen'}:`;
+  for (const key of Object.keys(renderCache)) {
+    const other = key.slice(prefix.length);
+    if (key.startsWith(prefix) && other !== 'main' && ownerOf(other) !== owner) {
+      renderCache[key]?.snaps.forEach(snap => release(snap));
+      delete renderCache[key];
+    }
+  }
+};
+
 const clearRenderCacheFor = (full: boolean, variant?: string) => {
   const prefix = `${full ? 'full' : 'screen'}:`;
   const keys = variant ? [cacheKey(full, variant)] : Object.keys(renderCache).filter(key => key.startsWith(prefix));
@@ -112,6 +132,7 @@ export function renderCachedStack(base: AbraImage, full: boolean, steps = applie
   let image: AbraImage;
   let from = 0;
   const key = cacheKey(full, variant);
+  if (variant !== 'main') keepOnlyVariantsOf(full, variant);
   const kept = renderCache[key];
   const main = variant === 'main' ? undefined : renderCache[cacheKey(full)];
   if (
